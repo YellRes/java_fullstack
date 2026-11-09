@@ -9,14 +9,15 @@
 
 | 项 | 值 |
 |---|---|
-| 所处阶段 | **阶段 1 · 打通一条完整链路**（W4 三层分层，穿插学 Java 基础） |
+| 所处阶段 | **阶段 1 · 打通一条完整链路**（W5 搜索验收通过，正在收尾） |
 | 本阶段目标 | 输入关键词，30 个 B 站视频的详情、字幕、评论都进 MySQL（W7 验收） |
-| 连续天数 | 1（10-21 起重新开始） |
+| 连续天数 | 待补记（最近学习记录覆盖 11-08、11-09） |
 | 累计投入 | 约 __h（待自己填） |
-| 下一个动作 | Java 基础第 1 节「语法速通」（用 jshell）→ 写 `InMemoryResearchTaskRepository`（思路见 `daily/2026-10-27.md` 末尾） |
+| 下一个动作 | 补写 [11-09 日志](daily/2026-11-09.md) 的「学到的一个概念」，完成 W5 提交；然后进入 W6，先设计 `video` 表和 `bvid` 唯一约束 |
 
 **已建立的事实**（避免重复踩）：
 
+- 2026-11-09：W5 搜索验收通过：搜「侧睡 枕头」连续 5 次成功，每次至少 20 条视频；9 个常规测试通过。已接上 SESSDATA 外部配置和条件 Cookie 请求头，本轮联网测试使用匿名客户端，真实登录请求尚未验证。详情见 [学习记录](daily/2026-11-09.md)。
 - 练手项目在 `daily/day01/demo/`，包名 `com.yellres.demo`，Spring Boot **4.1.0** + Java 21
 - Boot 4 的 web starter 叫 `spring-boot-starter-webmvc`，**不是**教程里的 `spring-boot-starter-web`
 - 正式主线项目 **biliscout** W3 新建，放在本仓库的 `biliscout/` 目录但是独立 git 仓库（本仓库 `.gitignore` 忽略它），包名 `com.yellres.biliscout`。现在的 `demo` 只是阶段 0 练手，不用搬
