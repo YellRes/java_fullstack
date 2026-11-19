@@ -1,0 +1,348 @@
+package com.yellres.biliscout.service;
+
+import com.yellres.biliscout.entity.TaskStatus;
+import com.yellres.biliscout.entity.Video;
+import com.yellres.biliscout.exception.BilibiliApiException;
+import com.yellres.biliscout.repository.ResearchStore;
+import com.yellres.biliscout.service.ResearchData.*;
+import jakarta.annotation.PreDestroy;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.data.redis.core.StringRedisTemplate;
+import org.springframework.stereotype.Service;
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.ObjectMapper;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.time.Duration;
+import java.util.*;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+
+@Service
+public class ResearchPipeline {
+    private static final Logger log = LoggerFactory.getLogger(ResearchPipeline.class);
+    private static final int VIDEO_LIMIT = 30;
+    private final ResearchStore store;
+    private final VideoService videos;
+    private final VideoCollector collector;
+    private final AiGateway ai;
+    private final VectorIndex vectors;
+    private final ObjectMapper json;
+    private final StringRedisTemplate redis;
+    private final boolean redisEnabled;
+    private final boolean demo;
+    private final ExecutorService analysts = Executors.newFixedThreadPool(3);
+
+    public ResearchPipeline(ResearchStore store, VideoService videos, VideoCollector collector, AiGateway ai,
+                            VectorIndex vectors, ObjectMapper json, StringRedisTemplate redis,
+                            @Value("${scout.redis}") boolean redisEnabled, @Value("${scout.demo}") boolean demo) {
+        this.store = store;
+        this.videos = videos;
+        this.collector = collector;
+        this.ai = ai;
+        this.vectors = vectors;
+        this.json = json;
+        this.redis = redis;
+        this.redisEnabled = redisEnabled;
+        this.demo = demo;
+    }
+
+    public boolean demo() { return demo; }
+    public boolean ready() { return demo || ai.configured(); }
+
+    private record Work(Video video, List<Passage> passages, CompletableFuture<Optional<Card>> card) {}
+
+    public void run(long task, String question) {
+        try {
+            produceReport(task, question);
+        } catch (BilibiliApiException e) {
+            store.fail(task, e.getMessage());
+        } catch (AiGateway.ConfigurationException e) {
+            store.fail(task, "DeepSeek 拒绝了凭据，请检查 DEEPSEEK_API_KEY");
+        } catch (RuntimeException e) {
+            log.error("Research task {} failed ({})", task, e.getClass().getSimpleName());
+            store.fail(task, "无法生成报告，请检查服务配置后重新提交");
+        }
+    }
+
+    private void produceReport(long task, String question) {
+        var warnings = new ArrayList<String>();
+        store.stage(task, TaskStatus.REWRITING_QUERY, "整理搜索关键词");
+        List<String> keywords = keywords(task, question, warnings);
+        store.stage(task, TaskStatus.SEARCHING, demo ? "加载离线演示材料" : "搜索 B 站视频");
+        var examples = demo ? DemoMaterial.forQuestion(question) : List.<DemoMaterial.Example>of();
+        List<Video> candidates = demo ? examples.stream().map(DemoMaterial.Example::video).toList() : search(keywords);
+        List<Work> work = new ArrayList<>();
+        int noSubtitles = 0;
+        int unavailable = 0;
+        int collected = 0;
+        for (int i = 0; i < candidates.size(); i++) {
+            Video video = candidates.get(i);
+            store.stage(task, TaskStatus.COLLECTING, "已处理 " + i + " / " + candidates.size() + " 个候选视频");
+            Material material;
+            try {
+                if (demo) {
+                    videos.save(video);
+                    material = examples.get(i).material();
+                } else {
+                    material = collector.collect(video.getBvid());
+                }
+                store.saveMaterial(video.getBvid(), material);
+                collected++;
+            } catch (BilibiliApiException e) {
+                if (e.code() == 412) {
+                    if (collected == 0) throw e;
+                    warnings.add("B 站限制访问，已停止采集。以下报告来自此前已取得的材料。");
+                    unavailable += candidates.size() - i;
+                    break;
+                }
+                unavailable++;
+                continue;
+            }
+            var passages = chunk(video, material.cues());
+            if (passages.isEmpty()) {
+                noSubtitles++;
+                continue;
+            }
+            boolean adDemo = demo && examples.get(i).ad();
+            CompletableFuture<Optional<Card>> result = CompletableFuture.supplyAsync(() -> {
+                try {
+                    return Optional.of(demo ? demoCard(passages, adDemo)
+                            : analyze(task, question, passages, material.comments()));
+                } catch (RuntimeException e) {
+                    log.warn("Could not analyze {} ({})", video.getBvid(), e.getClass().getSimpleName());
+                    return Optional.empty();
+                }
+            }, analysts);
+            work.add(new Work(video, passages, result));
+        }
+        store.stage(task, TaskStatus.JUDGING_ADS, "等待已采集视频完成广告判定和观点提取");
+        List<Excluded> excluded = new ArrayList<>();
+        List<Note> notes = new ArrayList<>();
+        Map<String, Passage> eligible = new LinkedHashMap<>();
+        int unreviewed = 0;
+        int used = 0;
+        for (Work item : work) {
+            Optional<Card> result = item.card().join();
+            if (result.isEmpty()) {
+                unreviewed++;
+                continue;
+            }
+            Card card = result.get();
+            if (card.ad()) {
+                var passage = item.passages().stream().filter(p -> p.id().equals(card.evidence())).findFirst().orElseThrow();
+                excluded.add(new Excluded(item.video().getTitle(), card.reason(), passage.source(demo)));
+                continue;
+            }
+            if (!card.notes().isEmpty()) {
+                used++;
+                item.passages().forEach(p -> eligible.put(p.id(), p));
+                notes.addAll(card.notes());
+            }
+        }
+        if (unreviewed > 0) warnings.add("部分视频的 AI 判定失败，已从报告和追问材料中排除。");
+
+        store.stage(task, TaskStatus.SUMMARIZING, "生成附有时间点的报告");
+        List<Note> findings = notes;
+        String overview = notes.isEmpty() ? "本次没有取得足以形成结论的字幕证据。" : "根据纳入的视频整理出以下观察。";
+        if (!demo && !notes.isEmpty()) {
+            try {
+                JsonNode summary = ai.ask(task, "summary", """
+                        合并相近观点，保留分歧和条件。返回 {"findings":[{"text":"摘要","ids":["原观点引用ID"],"category":"观点"}]}。
+                        category 只能为 观点、产品、分歧。产品只列材料明确提及的名称，不推断产品。每条结论必须有 ids，最多 10 条。
+                        """, Map.of("question", question, "notes", notes));
+                var allowed = new HashSet<String>();
+                notes.forEach(n -> allowed.addAll(n.ids()));
+                var merged = parseNotes(summary.path("findings"), allowed, 10);
+                if (merged.isEmpty()) throw new IllegalStateException("汇总没有可核验的引用");
+                findings = merged;
+            } catch (RuntimeException e) {
+                warnings.add("AI 汇总失败，报告保留逐视频观点及其出处。");
+            }
+        }
+        List<Claim> claims = findings.stream().limit(30).map(note -> claim(note, eligible, demo)).toList();
+        var passagesForFollowup = List.copyOf(eligible.values());
+        if (!demo && !eligible.isEmpty() && !ai.embeddingsConfigured()) {
+            warnings.add("未配置向量服务，追问将使用字幕关键词检索。");
+        }
+        store.complete(task, new Report(demo, overview, claims, excluded, candidates.size(), collected, noSubtitles,
+                unavailable, unreviewed, used, keywords, warnings), passagesForFollowup);
+        if (!demo && ai.embeddingsConfigured() && !passagesForFollowup.isEmpty()) vectors.enqueue(task, passagesForFollowup);
+    }
+
+    private List<String> keywords(long task, String question, List<String> warnings) {
+        if (!demo) {
+            try {
+                var answer = ai.ask(task, "rewrite", """
+                        为 B 站视频搜索生成 1 至 3 组中文短关键词，保留原问题的主题和关键条件。
+                        JSON 结构为 {"keywords":["关键词"]}。
+                        """, Map.of("question", question));
+                var result = new LinkedHashSet<String>();
+                for (JsonNode value : answer.path("keywords")) {
+                    String word = clipped(value.asString().strip(), 60);
+                    if (!word.isBlank()) result.add(word);
+                    if (result.size() == 3) break;
+                }
+                if (!result.isEmpty()) return List.copyOf(result);
+            } catch (AiGateway.ConfigurationException e) {
+                throw e;
+            } catch (RuntimeException e) {
+                log.warn("Rewrite unavailable for task {}", task);
+            }
+            warnings.add("关键词改写失败，已使用原问题搜索。");
+        }
+        return List.of(clipped(question, 60));
+    }
+
+    private List<Video> search(List<String> keywords) {
+        var result = new LinkedHashMap<String, Video>();
+        for (int page = 1; page <= 2; page++) {
+            for (String keyword : keywords) {
+                for (Video video : videos.searchAndSave(keyword, page)) {
+                    result.putIfAbsent(video.getBvid(), video);
+                    if (result.size() == VIDEO_LIMIT) return List.copyOf(result.values());
+                }
+            }
+        }
+        return List.copyOf(result.values());
+    }
+
+    private Card analyze(long task, String question, List<Passage> passages, List<Comment> comments) {
+        // shortcut: sample up to 48 chunks per video for the AI budget; use the stored cues to expand coverage later.
+        int sampleSize = Math.min(48, passages.size());
+        List<Passage> selected = new ArrayList<>(sampleSize);
+        for (int i = 0; i < sampleSize; i++) selected.add(passages.get(i * passages.size() / sampleSize));
+        record AnalysisInput(String question, List<Passage> passages, List<String> comments) {}
+        var input = new AnalysisInput(question, selected,
+                comments.stream().limit(20).map(c -> clipped(c.text(), 250)).toList());
+        String key = hash(AiGateway.VIDEO_PROMPT + "|" + ai.model() + "|" + json.writeValueAsString(input));
+        String payload = null;
+        if (redisEnabled) {
+            try {
+                payload = redis.opsForValue().get("biliscout:" + key);
+            } catch (RuntimeException ignored) {
+                // MySQL is authoritative; a cache outage can fall back to SQL.
+            }
+        }
+        if (payload == null) payload = store.cached(key).orElse(null);
+        Card card;
+        if (payload != null) {
+            card = json.readValue(payload, Card.class);
+        } else {
+            var output = ai.ask(task, "video_analysis", """
+                    判定视频是否明确含广告。只有可在字幕逐字找到的赞助披露、佣金链接或广告交易证据才可排除。
+                    JSON 结构为 {"ad":false,"reason":"","evidenceId":"","quote":"","notes":[{"text":"与问题相关的短摘要","ids":["段落ID"]}]}。
+                    ad=true 时提供 evidenceId、字幕中的原文短语 quote 和简明 reason。
+                    非广告视频提取最多 4 条观点，必须有字幕引用；评论仅是线索，不能作为字幕证据。
+                    无关或证据不足时 notes 返回空数组。
+                    """, input);
+            if (!output.path("ad").isBoolean() || !output.path("notes").isArray()) {
+                throw new IllegalStateException("视频判定响应不完整");
+            }
+            var allowed = new LinkedHashMap<String, Passage>();
+            selected.forEach(p -> allowed.put(p.id(), p));
+            String evidence = output.path("evidenceId").asString();
+            String quote = output.path("quote").asString().strip();
+            String reason = clipped(output.path("reason").asString().strip(), 200);
+            boolean ad = output.path("ad").asBoolean() && !reason.isBlank() && quote.length() >= 4
+                    && allowed.containsKey(evidence) && allowed.get(evidence).text().contains(quote);
+            card = new Card(ad, ad ? reason : "", ad ? evidence : "",
+                    ad ? List.of() : parseNotes(output.path("notes"), allowed.keySet(), 4));
+            payload = json.writeValueAsString(card);
+            store.cache(key, payload);
+        }
+        if (redisEnabled) {
+            try {
+                redis.opsForValue().set("biliscout:" + key, payload, Duration.ofHours(24));
+            } catch (RuntimeException ignored) {
+                // The analysis is already stored in MySQL.
+            }
+        }
+        return card;
+    }
+
+    static List<Note> parseNotes(JsonNode rows, Set<String> allowed, int limit) {
+        List<Note> result = new ArrayList<>();
+        for (JsonNode row : rows) {
+            parseNote(row, allowed).ifPresent(result::add);
+            if (result.size() == limit) break;
+        }
+        return result;
+    }
+
+    static Optional<Note> parseNote(JsonNode row, Set<String> allowed) {
+        String text = clipped(row.path("text").asString().strip(), 600);
+        Set<String> ids = new LinkedHashSet<>();
+        for (JsonNode id : row.path("ids")) {
+            if (allowed.contains(id.asString())) ids.add(id.asString());
+            if (ids.size() == 5) break;
+        }
+        if (text.isBlank() || ids.isEmpty()) return Optional.empty();
+        String category = row.path("category").asString();
+        if (!List.of("观点", "产品", "分歧").contains(category)) category = null;
+        return Optional.of(new Note(text, List.copyOf(ids), category));
+    }
+
+    static Claim claim(Note note, Map<String, Passage> passages, boolean demo) {
+        return new Claim(note.text(), note.ids().stream().map(id -> passages.get(id).source(demo)).toList(),
+                note.category());
+    }
+
+    static List<Passage> chunk(Video video, List<Cue> cues) {
+        List<Passage> passages = new ArrayList<>();
+        StringBuilder buffer = new StringBuilder();
+        int page = 0;
+        int seconds = 0;
+        for (Cue cue : cues.stream().sorted(Comparator.comparingInt(Cue::page).thenComparingDouble(Cue::from)).toList()) {
+            if (!buffer.isEmpty() && (page != cue.page() || cue.from() - seconds >= 25
+                    || buffer.length() + cue.text().length() > 450)) {
+                addPassage(video, passages, buffer, page, seconds);
+                buffer.setLength(0);
+            }
+            if (buffer.isEmpty()) {
+                page = cue.page();
+                seconds = (int) cue.from();
+            } else {
+                buffer.append(' ');
+            }
+            buffer.append(clipped(cue.text(), 450));
+        }
+        if (!buffer.isEmpty()) addPassage(video, passages, buffer, page, seconds);
+        return passages;
+    }
+
+    private static void addPassage(Video video, List<Passage> result, StringBuilder text, int page, int seconds) {
+        result.add(new Passage(video.getBvid() + "-" + (result.size() + 1), video.getBvid(),
+                video.getTitle(), page, seconds, text.toString()));
+    }
+
+    private Card demoCard(List<Passage> passages, boolean ad) {
+        return new Card(ad, ad ? "示例字幕披露品牌赞助和专属返佣链接。" : "", passages.getFirst().id(),
+                ad ? List.of() : passages.stream().map(p -> new Note(p.text(), List.of(p.id()))).toList());
+    }
+
+    static String clipped(String text, int max) {
+        if (text.length() <= max) return text;
+        int end = Character.isHighSurrogate(text.charAt(max - 1)) ? max - 1 : max;
+        return text.substring(0, end);
+    }
+
+    static String hash(String value) {
+        try {
+            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
+                    .digest(value.getBytes(StandardCharsets.UTF_8)));
+        } catch (NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @PreDestroy
+    void shutdown() {
+        analysts.shutdownNow();
+    }
+}

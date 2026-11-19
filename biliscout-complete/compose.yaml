@@ -1,0 +1,70 @@
+services:
+  app:
+    build: .
+    environment:
+      SERVER_ADDRESS: 0.0.0.0
+      SPRING_PROFILES_ACTIVE: live
+      MYSQL_JDBC_URL: jdbc:mysql://mysql:3306/biliscout
+      MYSQL_USER: biliscout
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+      VECTOR_JDBC_URL: jdbc:postgresql://vector:5432/biliscout?connectTimeout=3&socketTimeout=10
+      VECTOR_DB_USER: biliscout
+      VECTOR_DB_PASSWORD: ${VECTOR_DB_PASSWORD:?Set VECTOR_DB_PASSWORD in .env}
+      REDIS_HOST: redis
+      BILIBILI_SESSDATA: ${BILIBILI_SESSDATA:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-flash}
+      EMBEDDING_API_KEY: ${EMBEDDING_API_KEY:-}
+      EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
+      EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v4}
+      SCOUT_DAILY_LIMIT: ${SCOUT_DAILY_LIMIT:-5}
+    ports:
+      - "127.0.0.1:${BILISCOUT_PORT:-8080}:8080"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      vector:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+  mysql:
+    image: mysql:8.4
+    command: ["--character-set-server=utf8mb4", "--collation-server=utf8mb4_bin"]
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set MYSQL_ROOT_PASSWORD in .env}
+      MYSQL_DATABASE: biliscout
+      MYSQL_USER: biliscout
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set MYSQL_PASSWORD in .env}
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysql --protocol=tcp -h127.0.0.1 -u biliscout -p\"$$MYSQL_PASSWORD\" -e 'SELECT 1' biliscout"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+  vector:
+    image: pgvector/pgvector:pg17
+    environment:
+      POSTGRES_DB: biliscout
+      POSTGRES_USER: biliscout
+      POSTGRES_PASSWORD: ${VECTOR_DB_PASSWORD:?Set VECTOR_DB_PASSWORD in .env}
+    volumes:
+      - vector_data:/var/lib/postgresql/data
+      - ./sql/vector/001_pgvector.sql:/docker-entrypoint-initdb.d/001_pgvector.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U biliscout -d biliscout"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+  redis:
+    image: redis:7-alpine
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+
+volumes:
+  mysql_data:
+  vector_data:
