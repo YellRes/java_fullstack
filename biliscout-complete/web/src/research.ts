@@ -16,6 +16,8 @@ export type ProductMention = {
   score: number | null
   rank: number | null
   feedbackCount: number
+  videoSources?: number | null
+  commentSources?: number | null
   reasons: { positive: boolean; quote: string; source: Source }[]
 }
 export type Report = {

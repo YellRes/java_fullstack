@@ -371,6 +371,8 @@ a.source:hover { text-decoration: underline; }
 .excluded { border: 1px solid var(--edge); border-radius: .65rem; background: var(--paper); }
 summary { padding: .72rem 1rem; font-size: .9rem; font-weight: 700; }
 summary:hover { color: var(--accent); }
+.excluded .product-mentions > li { margin-inline: 1rem; }
+.excluded .product-mentions > li:last-child { border-bottom: 0; }
 .excluded-item { margin-inline: 1rem; padding: .65rem 0; border-top: 1px solid var(--edge); overflow-wrap: anywhere; }
 .excluded-item p { margin: .23rem 0; color: var(--muted); }
 .ask-row { display: flex; gap: .55rem; }

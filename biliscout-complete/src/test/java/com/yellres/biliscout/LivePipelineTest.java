@@ -202,9 +202,12 @@ class LivePipelineTest {
         assertEquals("亚朵", product.brand());
         assertEquals("二代低枕", product.product());
         assertEquals(List.of(source), product.sources());
-        assertEquals(1, product.rank());
-        assertEquals(50, product.score());
+        // 只有一条评论有反馈，不够 2 个独立来源，不排名
+        assertNull(product.rank());
+        assertNull(product.score());
         assertEquals(2, product.feedbackCount());
+        assertEquals(0, product.videoSources());
+        assertEquals(1, product.commentSources());
         assertEquals(List.of("承托挺稳", "侧睡时感觉偏低"),
                 product.reasons().stream().map(com.yellres.biliscout.service.ResearchData.ProductReason::quote).toList());
 

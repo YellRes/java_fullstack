@@ -31,15 +31,22 @@ public final class ResearchData {
     public record FeedbackEvidence(String id, boolean positive, String quote) {}
     public record ProductEvidence(String brand, String product, List<String> ids, List<FeedbackEvidence> feedback) {}
     public record ProductReason(boolean positive, String quote, Source source) {}
+    // videoSources / commentSources：有反馈的独立来源数（一个视频或一条评论算一个），旧报告里为 null
     public record ProductMention(String brand, String product, List<Source> sources, Integer score, Integer rank,
-                                 Integer feedbackCount, List<ProductReason> reasons) {
+                                 Integer feedbackCount, List<ProductReason> reasons,
+                                 Integer videoSources, Integer commentSources) {
         public ProductMention {
             if (feedbackCount == null) feedbackCount = 0;
             if (reasons == null) reasons = List.of();
         }
 
         public ProductMention withRank(int rank) {
-            return new ProductMention(brand, product, sources, score, rank, feedbackCount, reasons);
+            return new ProductMention(brand, product, sources, score, rank, feedbackCount, reasons,
+                    videoSources, commentSources);
+        }
+
+        int voices() {
+            return (videoSources == null ? 0 : videoSources) + (commentSources == null ? 0 : commentSources);
         }
     }
     public record Card(boolean ad, String reason, String evidence, List<Note> notes, List<ProductEvidence> products) {

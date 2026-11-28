@@ -364,16 +364,34 @@ public class ResearchPipeline {
         return result;
     }
 
-    private static List<ProductMention> productMentions(List<ProductEvidence> products, Map<String, Passage> passages,
-                                                       boolean demo) {
+    // 有反馈的独立来源少于这个数，不参与排名
+    static final int MIN_RANKED_SOURCES = 2;
+
+    static List<ProductMention> productMentions(List<ProductEvidence> products, Map<String, Passage> passages,
+                                                boolean demo) {
         record Name(String brand, String product) {}
         var byName = new LinkedHashMap<Name, List<ProductEvidence>>();
         for (ProductEvidence product : products) {
-            var key = new Name(product.brand().toLowerCase(Locale.ROOT), product.product().toLowerCase(Locale.ROOT));
+            String brand = nameKey(product.brand());
+            String model = nameKey(product.product());
+            // AI 常把品牌写进型号（「亚朵二代低枕」），比较前去掉
+            if (!brand.isEmpty() && model.startsWith(brand) && model.length() > brand.length()) {
+                model = model.substring(brand.length());
+            }
+            var key = new Name(brand, model);
             byName.computeIfAbsent(key, ignored -> new ArrayList<>()).add(product);
         }
+        // 原文只说型号、没说品牌的，型号只对得上唯一一个带品牌的组时并过去，避免同款拆成两组
+        for (var name : List.copyOf(byName.keySet())) {
+            if (!name.brand().isEmpty() || name.product().isEmpty()) continue;
+            var owners = byName.keySet().stream()
+                    .filter(other -> !other.brand().isEmpty() && other.product().equals(name.product())).toList();
+            if (owners.size() == 1) byName.get(owners.getFirst()).addAll(byName.remove(name));
+        }
+        // 先按分数，同分时来源多的在前；证据不足的排最后
         var ranked = byName.values().stream().map(group -> scoreProduct(group, passages, demo))
-                .sorted(Comparator.comparing(ProductMention::score, Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(Comparator.comparing(ProductMention::score, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(ProductMention::voices, Comparator.reverseOrder()))
                 .toList();
         var result = new ArrayList<ProductMention>(ranked.size());
         Integer previousScore = null;
@@ -400,17 +418,38 @@ public class ResearchPipeline {
                 if (!unique.containsKey(key) && quotes.add(item.quote())) unique.put(key, item);
             }
         }
-        var positive = unique.values().stream().filter(FeedbackEvidence::positive).toList();
-        var negative = unique.values().stream().filter(item -> !item.positive()).toList();
-        int total = positive.size() + negative.size();
-        // One prior observation per direction keeps small samples away from 0 and 100.
-        Integer score = total == 0 ? null : (int) Math.round((positive.size() + 1) * 100.0 / (total + 2));
-        var reasons = java.util.stream.Stream.concat(positive.stream().limit(2), negative.stream().limit(2))
+        // 一个视频算一个来源，一条评论算一个来源；同一来源有好有坏就各记一票
+        var positiveVoices = new LinkedHashMap<String, FeedbackEvidence>();
+        var negativeVoices = new LinkedHashMap<String, FeedbackEvidence>();
+        for (FeedbackEvidence item : unique.values()) {
+            (item.positive() ? positiveVoices : negativeVoices).putIfAbsent(voice(passages.get(item.id())), item);
+        }
+        var voices = new HashSet<String>(positiveVoices.keySet());
+        voices.addAll(negativeVoices.keySet());
+        int commentSources = (int) voices.stream().filter(v -> v.startsWith("c:")).count();
+        int videoSources = voices.size() - commentSources;
+        int votes = positiveVoices.size() + negativeVoices.size();
+        // 好坏各先垫一票，样本少时分数靠近 50
+        Integer score = voices.size() < MIN_RANKED_SOURCES ? null
+                : (int) Math.round((positiveVoices.size() + 1) * 100.0 / (votes + 2));
+        // 理由优先取不同来源
+        var reasons = java.util.stream.Stream.concat(positiveVoices.values().stream().limit(2),
+                        negativeVoices.values().stream().limit(2))
                 .map(item -> new ProductReason(item.positive(), item.quote(), passages.get(item.id()).source(demo))).toList();
         var sources = group.stream().flatMap(product -> product.ids().stream()).distinct().limit(3)
                 .map(id -> passages.get(id).source(demo)).toList();
         var first = group.getFirst();
-        return new ProductMention(first.brand(), first.product(), sources, score, null, total, reasons);
+        return new ProductMention(first.brand(), first.product(), sources, score, null, unique.size(), reasons,
+                videoSources, commentSources);
+    }
+
+    // 分组用：忽略大小写和空白
+    private static String nameKey(String value) {
+        return value.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
+    }
+
+    private static String voice(Passage passage) {
+        return passage.fromComment() ? "c:" + passage.id() : "v:" + passage.bvid();
     }
 
     private static List<Passage> commentPassages(Video video, List<Comment> comments) {
