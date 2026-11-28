@@ -25,8 +25,9 @@ import java.util.function.Function;
 @Component
 public class AiGateway {
     public static final int DIMENSIONS = 512;
-    public static final String VIDEO_PROMPT = "analysis-v2";
-    public static final String FOLLOWUP_PROMPT = "followup-v1";
+    public static final String VIDEO_PROMPT = "analysis-v4";
+    public static final String COMMENT_PROMPT = "comment_analysis-v3";
+    public static final String FOLLOWUP_PROMPT = "followup-v2";
     static final class ConfigurationException extends RuntimeException {}
 
     private static final class Usage {
@@ -206,6 +207,7 @@ public class AiGateway {
             if (acquired) permits.release();
             String version = switch (operation) {
                 case "video_analysis" -> VIDEO_PROMPT;
+                case "comment_analysis" -> COMMENT_PROMPT;
                 case "followup" -> FOLLOWUP_PROMPT;
                 default -> operation + "-v1";
             };

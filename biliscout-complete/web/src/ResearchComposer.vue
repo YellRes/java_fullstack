@@ -23,7 +23,7 @@ function useExample(example: string) {
     <header class="hero">
       <div class="hero-copy">
         <h1>你想研究什么<span>？</span></h1>
-        <p>从 B 站视频的字幕和评论里提取观点，生成附原视频时间点的报告。</p>
+        <p>从 B 站视频字幕和网友评论中提取观点，生成附来源的报告。</p>
       </div>
       <div class="hero-art" aria-hidden="true">
         <span class="scan-line"></span>

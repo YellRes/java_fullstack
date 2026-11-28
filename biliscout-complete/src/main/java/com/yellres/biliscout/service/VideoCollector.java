@@ -1,6 +1,7 @@
 package com.yellres.biliscout.service;
 
 import com.yellres.biliscout.bilibili.BilibiliClient;
+import com.yellres.biliscout.exception.BilibiliApiException;
 import com.yellres.biliscout.service.ResearchData.Comment;
 import com.yellres.biliscout.service.ResearchData.Cue;
 import com.yellres.biliscout.service.ResearchData.Material;
@@ -8,12 +9,14 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
 @Component
 public class VideoCollector {
+    private static final int COMMENT_PAGE_LIMIT = 3;
     private final BilibiliClient client;
 
     public VideoCollector(BilibiliClient client) {
@@ -38,16 +41,29 @@ public class VideoCollector {
                 }
             }
         }
-        Map<String, Comment> comments = new LinkedHashMap<>();
         long aid = detail.path("aid").asLong();
-        if (aid > 0) {
-            for (JsonNode row : client.comments(aid)) {
+        if (aid <= 0) return new Material(cues, List.of());
+        Map<String, Comment> comments = new LinkedHashMap<>();
+        var visitedOffsets = new HashSet<String>();
+        String offset = "";
+        for (int page = 0; page < COMMENT_PAGE_LIMIT && visitedOffsets.add(offset); page++) {
+            BilibiliClient.CommentPage batch;
+            try {
+                batch = client.comments(aid, offset);
+            } catch (BilibiliApiException error) {
+                if (page == 0 || Thread.currentThread().isInterrupted()) throw error;
+                return new Material(cues, List.copyOf(comments.values()), true);
+            }
+            if (batch.replies().isEmpty()) break;
+            for (JsonNode row : batch.replies()) {
                 String id = row.path("rpid_str").asString(row.path("rpid").asString());
                 String message = row.path("content").path("message").asString();
                 if (id.matches("[0-9]{1,32}") && !message.isBlank()) {
                     comments.putIfAbsent(id, new Comment(id, row.path("like").asLong(), message));
                 }
             }
+            offset = batch.nextOffset();
+            if (offset.isBlank()) break;
         }
         return new Material(cues, List.copyOf(comments.values()));
     }

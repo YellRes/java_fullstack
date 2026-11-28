@@ -7,23 +7,55 @@ public final class ResearchData {
 
     public record Cue(int page, double from, double to, String text) {}
     public record Comment(String id, long likes, String text) {}
-    public record Material(List<Cue> cues, List<Comment> comments) {}
-    public record Passage(String id, String bvid, String title, int page, int seconds, String text) {
-        public Source source(boolean demo) {
-            String url = demo ? null : "https://www.bilibili.com/video/" + bvid + "/?p=" + page + "&t=" + seconds;
-            return new Source(id, title, seconds, url);
+    public record Material(List<Cue> cues, List<Comment> comments, boolean commentPagesIncomplete) {
+        public Material(List<Cue> cues, List<Comment> comments) {
+            this(cues, comments, false);
         }
     }
-    public record Source(String id, String title, int seconds, String url) {}
+    public record Passage(String id, String bvid, String title, int page, int seconds, String text) {
+        // Video pages are one-based. Page zero stores a comment in the existing evidence snapshot.
+        public boolean fromComment() { return page == 0; }
+
+        public Source source(boolean demo) {
+            String url = demo ? null : "https://www.bilibili.com/video/" + bvid + "/";
+            if (fromComment()) return new Source(id, title, null, url, text);
+            if (url != null) url += "?p=" + page + "&t=" + seconds;
+            return new Source(id, title, seconds, url, null);
+        }
+    }
+    public record Source(String id, String title, Integer seconds, String url, String commentText) {}
     public record Claim(String text, List<Source> sources, String category) {
         public Claim(String text, List<Source> sources) { this(text, sources, null); }
     }
     public record Excluded(String title, String reason, Source source) {}
-    public record Card(boolean ad, String reason, String evidence, List<Note> notes) {}
+    public record FeedbackEvidence(String id, boolean positive, String quote) {}
+    public record ProductEvidence(String brand, String product, List<String> ids, List<FeedbackEvidence> feedback) {}
+    public record ProductReason(boolean positive, String quote, Source source) {}
+    public record ProductMention(String brand, String product, List<Source> sources, Integer score, Integer rank,
+                                 Integer feedbackCount, List<ProductReason> reasons) {
+        public ProductMention {
+            if (feedbackCount == null) feedbackCount = 0;
+            if (reasons == null) reasons = List.of();
+        }
+
+        public ProductMention withRank(int rank) {
+            return new ProductMention(brand, product, sources, score, rank, feedbackCount, reasons);
+        }
+    }
+    public record Card(boolean ad, String reason, String evidence, List<Note> notes, List<ProductEvidence> products) {
+        public Card(boolean ad, String reason, String evidence, List<Note> notes) {
+            this(ad, reason, evidence, notes, List.of());
+        }
+    }
     public record Note(String text, List<String> ids, String category) {
         public Note(String text, List<String> ids) { this(text, ids, null); }
     }
     public record Report(boolean demo, String overview, List<Claim> findings, List<Excluded> excluded,
                          int candidates, int collected, int noSubtitles, int unavailable, int unreviewed,
-                         int used, List<String> keywords, List<String> warnings) {}
+                         int used, List<String> keywords, List<String> warnings, List<ProductMention> products,
+                         Integer collectedComments) {
+        public Report {
+            if (products == null) products = List.of();
+        }
+    }
 }

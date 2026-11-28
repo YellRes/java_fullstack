@@ -51,7 +51,7 @@ public class FollowupService {
 
     private void stream(long task, String question, boolean demo, SseEmitter emitter) {
         try {
-            send(emitter, "status", "正在检索报告中的字幕");
+            send(emitter, "status", "正在检索报告来源");
             List<Passage> passages = store.passages(task);
             Map<String, Passage> available = new HashMap<>();
             passages.forEach(p -> available.put(p.id(), p));
@@ -70,7 +70,7 @@ public class FollowupService {
             send(emitter, "retrieval", method);
             List<Claim> claims = new ArrayList<>();
             if (selected.isEmpty()) {
-                send(emitter, "insufficient", "在纳入报告的字幕里没有找到足够相关的材料。");
+                send(emitter, "insufficient", "在纳入报告的来源里没有找到足够相关的材料。");
             } else if (demo) {
                 for (Passage passage : selected.stream().limit(3).toList()) {
                     Claim claim = new Claim(passage.text(), List.of(passage.source(true)));
@@ -81,7 +81,8 @@ public class FollowupService {
                 Map<String, Passage> sources = new HashMap<>();
                 selected.forEach(p -> sources.put(p.id(), p));
                 ai.stream(task, """
-                        根据检索字幕回答问题。最多 5 段，每段各占一行，格式为 {"text":"短答","ids":["段落ID"]}。
+                        根据检索材料回答问题。最多 5 段，每段各占一行，格式为 {"text":"短答","ids":["来源ID"]}。
+                        page 为 0 的材料来自网友评论，转述时注明是网友反馈。其余材料来自视频字幕。
                         逐行输出 JSON，不要数组、Markdown 或代码围栏。
                         证据不足则输出 {"insufficient":true}，不要用常识补齐。
                         """, Map.of("question", question, "passages", selected), row -> {

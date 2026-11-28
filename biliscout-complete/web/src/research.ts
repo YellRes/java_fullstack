@@ -7,8 +7,17 @@ export type Task = {
   progress: string
   error: string | null
 }
-export type Source = { id: string; title: string; seconds: number; url: string | null }
+export type Source = { id: string; title: string; seconds: number | null; url: string | null; commentText?: string | null }
 export type Claim = { text: string; sources: Source[]; category?: string }
+export type ProductMention = {
+  brand: string
+  product: string
+  sources: Source[]
+  score: number | null
+  rank: number | null
+  feedbackCount: number
+  reasons: { positive: boolean; quote: string; source: Source }[]
+}
 export type Report = {
   demo: boolean
   overview: string
@@ -16,12 +25,14 @@ export type Report = {
   excluded: { title: string; reason: string; source: Source }[]
   candidates: number
   collected: number
+  collectedComments: number | null
   noSubtitles: number
   unavailable: number
   unreviewed: number
   used: number
   keywords: string[]
   warnings: string[]
+  products: ProductMention[]
 }
 
 const warnings: Record<string, string> = {
