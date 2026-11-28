@@ -54,7 +54,7 @@ function start() {
         <p v-else-if="loading" role="status">正在载入研究…</p>
         <div v-else class="landing">
           <h1>你想研究什么？</h1>
-          <p class="intro">从 B 站视频的字幕和评论里提取观点，生成附原视频时间点的报告。</p>
+          <p class="intro">从 B 站视频字幕和网友评论中提取观点，生成附来源的报告。</p>
           <p v-if="mode?.demo" class="demo-note">演示使用虚构材料。选一个示例，体验报告和追问。</p>
           <p v-if="mode && !mode.ready" class="warning" role="status">请配置 DEEPSEEK_API_KEY 后启动实时研究。</p>
           <form action="/api/tasks" method="post" aria-label="新建研究" @submit.prevent="submit(question.trim())">

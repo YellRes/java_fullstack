@@ -87,7 +87,9 @@ public class ResearchStore {
     @Transactional
     public void saveMaterial(String bvid, Material material) {
         jdbc.update("DELETE FROM video_subtitle WHERE bvid=?", bvid);
-        jdbc.update("DELETE FROM video_comment WHERE bvid=?", bvid);
+        if (!material.commentPagesIncomplete()) {
+            jdbc.update("DELETE FROM video_comment WHERE bvid=?", bvid);
+        }
         var cues = material.cues();
         jdbc.batchUpdate("INSERT INTO video_subtitle VALUES (?, ?, ?, ?, ?, ?)",
                 java.util.stream.IntStream.range(0, cues.size()).boxed().toList(), 300, (ps, index) -> {
@@ -99,7 +101,10 @@ public class ResearchStore {
                     ps.setDouble(5, cue.to());
                     ps.setString(6, cue.text());
                 });
-        jdbc.batchUpdate("INSERT INTO video_comment (bvid, comment_id, likes, content) VALUES (?, ?, ?, ?)",
+        jdbc.batchUpdate("""
+                INSERT INTO video_comment (bvid, comment_id, likes, content) VALUES (?, ?, ?, ?)
+                ON DUPLICATE KEY UPDATE likes=VALUES(likes), content=VALUES(content)
+                """,
                 material.comments(), 300, (ps, comment) -> {
                     ps.setString(1, bvid);
                     ps.setString(2, comment.id());

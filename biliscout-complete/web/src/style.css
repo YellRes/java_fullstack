@@ -69,6 +69,14 @@ progress { width: 100%; accent-color: var(--accent); }
 .stats dt, .coverage { color: var(--muted); font-size: .87rem; }
 .stats dd { font-size: 1.7rem; margin: .2rem 0 0; font-variant-numeric: tabular-nums; }
 .report section, .excluded { margin-top: 1.9rem; }
+.product-mentions { list-style: none; margin: 0; padding: 0; }
+.product-mentions > li { padding: .75rem 0; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; }
+.product-mentions h3 { margin: 0 0 .3rem; font-size: 1rem; }
+.product-heading { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: .25rem 1rem; }
+.product-rating { margin: 0; font-size: .87rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+.product-rating strong { color: var(--accent); }
+.product-reasons { list-style: none; margin: .35rem 0 .55rem; padding: 0; font-size: .9rem; }
+.product-reasons li { display: flex; align-items: baseline; flex-wrap: wrap; gap: .25rem .5rem; }
 .overview { color: var(--muted); }
 .findings { padding-left: 1.35rem; }
 .findings > li { padding: .35rem 0 1rem .3rem; border-bottom: 1px solid var(--edge); overflow-wrap: anywhere; }
@@ -76,6 +84,9 @@ progress { width: 100%; accent-color: var(--accent); }
 .category { color: var(--accent); font-size: .85rem; margin-right: .6rem; }
 .sources { display: flex; flex-wrap: wrap; gap: .35rem .75rem; font-size: .86rem; color: var(--muted); }
 .sources li { min-width: 0; overflow-wrap: anywhere; }
+.comment-excerpt { margin-top: .25rem; }
+.comment-excerpt summary { cursor: pointer; }
+.comment-excerpt blockquote { margin: .35rem 0; padding-left: .65rem; border-left: 2px solid var(--edge); }
 .excluded { border-block: 1px solid var(--edge); padding: .55rem 0; }
 summary { cursor: pointer; padding: .5rem 0; font-weight: 700; }
 .excluded-item { padding: .55rem .4rem; }

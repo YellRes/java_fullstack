@@ -27,6 +27,7 @@ import java.util.concurrent.Executors;
 public class ResearchPipeline {
     private static final Logger log = LoggerFactory.getLogger(ResearchPipeline.class);
     private static final int VIDEO_LIMIT = 30;
+    private static final int COMMENT_ANALYSIS_LIMIT = 40;
     private final ResearchStore store;
     private final VideoService videos;
     private final VideoCollector collector;
@@ -81,6 +82,8 @@ public class ResearchPipeline {
         int noSubtitles = 0;
         int unavailable = 0;
         int collected = 0;
+        int collectedComments = 0;
+        int incompleteCommentVideos = 0;
         for (int i = 0; i < candidates.size(); i++) {
             Video video = candidates.get(i);
             store.stage(task, TaskStatus.COLLECTING, "已处理 " + i + " / " + candidates.size() + " 个候选视频");
@@ -94,6 +97,8 @@ public class ResearchPipeline {
                 }
                 store.saveMaterial(video.getBvid(), material);
                 collected++;
+                collectedComments += material.comments().size();
+                if (material.commentPagesIncomplete()) incompleteCommentVideos++;
             } catch (BilibiliApiException e) {
                 if (e.code() == 412) {
                     if (collected == 0) throw e;
@@ -107,23 +112,28 @@ public class ResearchPipeline {
             var passages = chunk(video, material.cues());
             if (passages.isEmpty()) {
                 noSubtitles++;
-                continue;
             }
+            var evidence = !demo && passages.isEmpty() ? commentPassages(video, material.comments()) : passages;
+            if (evidence.isEmpty()) continue;
             boolean adDemo = demo && examples.get(i).ad();
             CompletableFuture<Optional<Card>> result = CompletableFuture.supplyAsync(() -> {
                 try {
-                    return Optional.of(demo ? demoCard(passages, adDemo)
-                            : analyze(task, question, passages, material.comments()));
+                    return Optional.of(demo ? demoCard(evidence, adDemo)
+                            : analyze(task, question, evidence, material.comments()));
                 } catch (RuntimeException e) {
                     log.warn("Could not analyze {} ({})", video.getBvid(), e.getClass().getSimpleName());
                     return Optional.empty();
                 }
             }, analysts);
-            work.add(new Work(video, passages, result));
+            work.add(new Work(video, evidence, result));
         }
-        store.stage(task, TaskStatus.JUDGING_ADS, "等待已采集视频完成广告判定和观点提取");
+        if (incompleteCommentVideos > 0) {
+            warnings.add(incompleteCommentVideos + " 个视频的评论分页提前中止，已保留采到的评论。");
+        }
+        store.stage(task, TaskStatus.JUDGING_ADS, "正在整理已采集材料中的观点");
         List<Excluded> excluded = new ArrayList<>();
         List<Note> notes = new ArrayList<>();
+        List<ProductEvidence> products = new ArrayList<>();
         Map<String, Passage> eligible = new LinkedHashMap<>();
         int unreviewed = 0;
         int used = 0;
@@ -139,22 +149,27 @@ public class ResearchPipeline {
                 excluded.add(new Excluded(item.video().getTitle(), card.reason(), passage.source(demo)));
                 continue;
             }
-            if (!card.notes().isEmpty()) {
+            if (!card.notes().isEmpty() || !card.products().isEmpty()) {
                 used++;
                 item.passages().forEach(p -> eligible.put(p.id(), p));
                 notes.addAll(card.notes());
+                products.addAll(card.products());
             }
         }
-        if (unreviewed > 0) warnings.add("部分视频的 AI 判定失败，已从报告和追问材料中排除。");
+        if (unreviewed > 0) warnings.add("部分视频的 AI 分析失败，已从报告和追问材料中排除。");
 
-        store.stage(task, TaskStatus.SUMMARIZING, "生成附有时间点的报告");
+        store.stage(task, TaskStatus.SUMMARIZING, "生成附有来源的报告");
         List<Note> findings = notes;
-        String overview = notes.isEmpty() ? "本次没有取得足以形成结论的字幕证据。" : "根据纳入的视频整理出以下观察。";
+        boolean hasComments = eligible.values().stream().anyMatch(Passage::fromComment);
+        String overview = notes.isEmpty() && products.isEmpty() ? "本次没有取得足以形成结论的字幕或评论。"
+                : "根据纳入的视频整理出以下观察。";
+        if (hasComments) warnings.add("标记为评论的来源是网友反馈。视频广告判定使用字幕证据。");
         if (!demo && !notes.isEmpty()) {
             try {
                 JsonNode summary = ai.ask(task, "summary", """
                         合并相近观点，保留分歧和条件。返回 {"findings":[{"text":"摘要","ids":["原观点引用ID"],"category":"观点"}]}。
                         category 只能为 观点、产品、分歧。产品只列材料明确提及的名称，不推断产品。每条结论必须有 ids，最多 10 条。
+                        ID 中包含 -c- 的材料来自网友评论。用「有评论提到」归属相关经验，保留分歧，不将评论当成视频陈述或已验证事实。
                         """, Map.of("question", question, "notes", notes));
                 var allowed = new HashSet<String>();
                 notes.forEach(n -> allowed.addAll(n.ids()));
@@ -168,10 +183,12 @@ public class ResearchPipeline {
         List<Claim> claims = findings.stream().limit(30).map(note -> claim(note, eligible, demo)).toList();
         var passagesForFollowup = List.copyOf(eligible.values());
         if (!demo && !eligible.isEmpty() && !ai.embeddingsConfigured()) {
-            warnings.add("未配置向量服务，追问将使用字幕关键词检索。");
+            warnings.add("未配置向量服务，追问将使用关键词检索。");
         }
         store.complete(task, new Report(demo, overview, claims, excluded, candidates.size(), collected, noSubtitles,
-                unavailable, unreviewed, used, keywords, warnings), passagesForFollowup);
+                unavailable, unreviewed, used, keywords, warnings, productMentions(products, eligible, demo),
+                collectedComments),
+                passagesForFollowup);
         if (!demo && ai.embeddingsConfigured() && !passagesForFollowup.isEmpty()) vectors.enqueue(task, passagesForFollowup);
     }
 
@@ -213,14 +230,16 @@ public class ResearchPipeline {
     }
 
     private Card analyze(long task, String question, List<Passage> passages, List<Comment> comments) {
+        boolean fromComments = passages.getFirst().fromComment();
         // shortcut: sample up to 48 chunks per video for the AI budget; use the stored cues to expand coverage later.
         int sampleSize = Math.min(48, passages.size());
         List<Passage> selected = new ArrayList<>(sampleSize);
         for (int i = 0; i < sampleSize; i++) selected.add(passages.get(i * passages.size() / sampleSize));
         record AnalysisInput(String question, List<Passage> passages, List<String> comments) {}
         var input = new AnalysisInput(question, selected,
-                comments.stream().limit(20).map(c -> clipped(c.text(), 250)).toList());
-        String key = hash(AiGateway.VIDEO_PROMPT + "|" + ai.model() + "|" + json.writeValueAsString(input));
+                fromComments ? List.of() : comments.stream().limit(20).map(c -> clipped(c.text(), 250)).toList());
+        String promptVersion = fromComments ? AiGateway.COMMENT_PROMPT : AiGateway.VIDEO_PROMPT;
+        String key = hash(promptVersion + "|" + ai.model() + "|" + json.writeValueAsString(input));
         String payload = null;
         if (redisEnabled) {
             try {
@@ -234,14 +253,27 @@ public class ResearchPipeline {
         if (payload != null) {
             card = json.readValue(payload, Card.class);
         } else {
-            var output = ai.ask(task, "video_analysis", """
+            String prompt = fromComments ? """
+                    从 B 站网友评论提取与问题直接相关的试用经验或分歧。passages 的每一项是一条评论。
+                    返回 {"notes":[{"text":"有网友提到的具体反馈","ids":["评论ID"]}]}，最多 4 条。
+                    忽略玩笑、跑题和纯提问。只归纳评论表达的观点，不判断视频是否为广告，不把评论当成事实。
+                    避免用「普遍」或「大多数」概括少数评论。不足以回答时返回空 notes。
+                    """ : """
                     判定视频是否明确含广告。只有可在字幕逐字找到的赞助披露、佣金链接或广告交易证据才可排除。
                     JSON 结构为 {"ad":false,"reason":"","evidenceId":"","quote":"","notes":[{"text":"与问题相关的短摘要","ids":["段落ID"]}]}。
                     ad=true 时提供 evidenceId、字幕中的原文短语 quote 和简明 reason。
                     非广告视频提取最多 4 条观点，必须有字幕引用；评论仅是线索，不能作为字幕证据。
                     无关或证据不足时 notes 返回空数组。
+                    """;
+            var output = ai.ask(task, fromComments ? "comment_analysis" : "video_analysis", prompt + """
+                    在同一个 JSON 对象中增加 "products":[{"brand":"品牌","product":"产品名或型号","ids":["来源ID"],
+                    "feedback":[{"id":"来源ID","stance":"positive","quote":"原文短句"}]}]，最多 6 项。
+                    只提取与问题相关且明确出现在同一来源原文中的品牌和产品。保留原文拼写，可以是只提到品牌或只提到产品，未知字段填空字符串。
+                    不把材质或通用品类当品牌，不猜型号。没有明确提及就返回空数组。
+                    每项保留最多 4 条与选购相关的实际使用反馈，优点用 positive，缺点用 negative。quote 必须逐字摘自 id 对应的来源。
+                    只列明确针对该款产品的体验，不能把品牌其他型号的体验归给它。购买意向、宣传语和单纯提及都不计为反馈，缺失时返回空 feedback。
                     """, input);
-            if (!output.path("ad").isBoolean() || !output.path("notes").isArray()) {
+            if (!output.path("notes").isArray() || (!fromComments && !output.path("ad").isBoolean())) {
                 throw new IllegalStateException("视频判定响应不完整");
             }
             var allowed = new LinkedHashMap<String, Passage>();
@@ -249,10 +281,11 @@ public class ResearchPipeline {
             String evidence = output.path("evidenceId").asString();
             String quote = output.path("quote").asString().strip();
             String reason = clipped(output.path("reason").asString().strip(), 200);
-            boolean ad = output.path("ad").asBoolean() && !reason.isBlank() && quote.length() >= 4
+            boolean ad = !fromComments && output.path("ad").asBoolean() && !reason.isBlank() && quote.length() >= 4
                     && allowed.containsKey(evidence) && allowed.get(evidence).text().contains(quote);
             card = new Card(ad, ad ? reason : "", ad ? evidence : "",
-                    ad ? List.of() : parseNotes(output.path("notes"), allowed.keySet(), 4));
+                    ad ? List.of() : parseNotes(output.path("notes"), allowed.keySet(), 4),
+                    ad ? List.of() : parseProducts(output.path("products"), allowed));
             payload = json.writeValueAsString(card);
             store.cache(key, payload);
         }
@@ -291,6 +324,101 @@ public class ResearchPipeline {
     static Claim claim(Note note, Map<String, Passage> passages, boolean demo) {
         return new Claim(note.text(), note.ids().stream().map(id -> passages.get(id).source(demo)).toList(),
                 note.category());
+    }
+
+    private static List<ProductEvidence> parseProducts(JsonNode rows, Map<String, Passage> passages) {
+        var result = new ArrayList<ProductEvidence>();
+        for (JsonNode row : rows) {
+            String brand = row.path("brand").asString("").strip();
+            String product = row.path("product").asString("").strip();
+            if ((brand.isBlank() && product.isBlank()) || brand.length() > 80 || product.length() > 80) continue;
+
+            String matchBrand = brand.toLowerCase(Locale.ROOT);
+            String matchProduct = product.toLowerCase(Locale.ROOT);
+            var ids = new LinkedHashSet<String>();
+            for (JsonNode id : row.path("ids")) {
+                Passage passage = passages.get(id.asString());
+                if (passage == null) continue;
+                String raw = passage.text().toLowerCase(Locale.ROOT);
+                if (raw.contains(matchBrand) && raw.contains(matchProduct)) {
+                    ids.add(passage.id());
+                    if (ids.size() == 3) break;
+                }
+            }
+            if (!ids.isEmpty()) {
+                var feedback = new ArrayList<FeedbackEvidence>();
+                for (JsonNode item : row.path("feedback")) {
+                    String id = item.path("id").asString("");
+                    String stance = item.path("stance").asString("");
+                    String quote = item.path("quote").asString("").strip();
+                    if (ids.contains(id) && List.of("positive", "negative").contains(stance)
+                            && quote.length() >= 4 && quote.length() <= 120 && passages.get(id).text().contains(quote)) {
+                        feedback.add(new FeedbackEvidence(id, stance.equals("positive"), quote));
+                        if (feedback.size() == 4) break;
+                    }
+                }
+                result.add(new ProductEvidence(brand, product, List.copyOf(ids), feedback));
+            }
+            if (result.size() == 6) break;
+        }
+        return result;
+    }
+
+    private static List<ProductMention> productMentions(List<ProductEvidence> products, Map<String, Passage> passages,
+                                                       boolean demo) {
+        record Name(String brand, String product) {}
+        var byName = new LinkedHashMap<Name, List<ProductEvidence>>();
+        for (ProductEvidence product : products) {
+            var key = new Name(product.brand().toLowerCase(Locale.ROOT), product.product().toLowerCase(Locale.ROOT));
+            byName.computeIfAbsent(key, ignored -> new ArrayList<>()).add(product);
+        }
+        var ranked = byName.values().stream().map(group -> scoreProduct(group, passages, demo))
+                .sorted(Comparator.comparing(ProductMention::score, Comparator.nullsLast(Comparator.reverseOrder())))
+                .toList();
+        var result = new ArrayList<ProductMention>(ranked.size());
+        Integer previousScore = null;
+        int rank = 0;
+        for (ProductMention product : ranked) {
+            if (product.score() != null) {
+                if (!product.score().equals(previousScore)) rank = result.size() + 1;
+                previousScore = product.score();
+                result.add(product.withRank(rank));
+            } else {
+                result.add(product);
+            }
+        }
+        return result;
+    }
+
+    private static ProductMention scoreProduct(List<ProductEvidence> group, Map<String, Passage> passages, boolean demo) {
+        record FeedbackKey(String id, boolean positive) {}
+        var unique = new LinkedHashMap<FeedbackKey, FeedbackEvidence>();
+        var quotes = new HashSet<String>();
+        for (ProductEvidence product : group) {
+            for (FeedbackEvidence item : product.feedback()) {
+                var key = new FeedbackKey(item.id(), item.positive());
+                if (!unique.containsKey(key) && quotes.add(item.quote())) unique.put(key, item);
+            }
+        }
+        var positive = unique.values().stream().filter(FeedbackEvidence::positive).toList();
+        var negative = unique.values().stream().filter(item -> !item.positive()).toList();
+        int total = positive.size() + negative.size();
+        // One prior observation per direction keeps small samples away from 0 and 100.
+        Integer score = total == 0 ? null : (int) Math.round((positive.size() + 1) * 100.0 / (total + 2));
+        var reasons = java.util.stream.Stream.concat(positive.stream().limit(2), negative.stream().limit(2))
+                .map(item -> new ProductReason(item.positive(), item.quote(), passages.get(item.id()).source(demo))).toList();
+        var sources = group.stream().flatMap(product -> product.ids().stream()).distinct().limit(3)
+                .map(id -> passages.get(id).source(demo)).toList();
+        var first = group.getFirst();
+        return new ProductMention(first.brand(), first.product(), sources, score, null, total, reasons);
+    }
+
+    private static List<Passage> commentPassages(Video video, List<Comment> comments) {
+        return comments.stream().sorted(Comparator.comparingLong(Comment::likes).reversed())
+                .limit(COMMENT_ANALYSIS_LIMIT)
+                .map(comment -> new Passage(video.getBvid() + "-c-" + comment.id(), video.getBvid(),
+                        video.getTitle(), 0, 0, clipped(comment.text(), 250)))
+                .toList();
     }
 
     static List<Passage> chunk(Video video, List<Cue> cues) {

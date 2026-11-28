@@ -8,11 +8,13 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
 import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.node.JsonNodeFactory;
 
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.HashMap;
 import java.util.Map;
 
 @Component
@@ -85,10 +87,20 @@ public class BilibiliClient {
                 .path("data").path("subtitle").path("subtitles");
     }
 
-    public JsonNode comments(long aid) {
-        return get(api.get().uri("/x/v2/reply/wbi/main?type={type}&oid={oid}&mode={mode}&wts={wts}&w_rid={w_rid}",
-                sign(Map.of("type", "1", "oid", Long.toString(aid), "mode", "3"))), true)
-                .path("data").path("replies");
+    public record CommentPage(JsonNode replies, String nextOffset) {}
+
+    public CommentPage comments(long aid, String offset) {
+        var params = new HashMap<>(Map.of("type", "1", "oid", Long.toString(aid), "mode", "3"));
+        String uri = "/x/v2/reply/wbi/main?type={type}&oid={oid}&mode={mode}&wts={wts}&w_rid={w_rid}";
+        if (!offset.isEmpty()) {
+            params.put("pagination_str", JsonNodeFactory.instance.objectNode().put("offset", offset).toString());
+            uri += "&pagination_str={pagination_str}";
+        }
+        JsonNode data = get(api.get().uri(uri, sign(params)), true).path("data");
+        JsonNode cursor = data.path("cursor");
+        String next = cursor.path("is_end").asBoolean() ? ""
+                : cursor.path("pagination_reply").path("next_offset").asString("");
+        return new CommentPage(data.path("replies"), next.equals("no-next-offset") ? "" : next);
     }
 
     public JsonNode subtitle(String url) {
