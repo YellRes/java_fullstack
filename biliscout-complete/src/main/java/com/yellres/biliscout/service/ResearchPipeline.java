@@ -28,6 +28,7 @@ public class ResearchPipeline {
     private static final Logger log = LoggerFactory.getLogger(ResearchPipeline.class);
     private static final int VIDEO_LIMIT = 30;
     private static final int COMMENT_ANALYSIS_LIMIT = 40;
+    private static final int MAX_SEARCH_PAGES = 4;
     private final ResearchStore store;
     private final VideoService videos;
     private final VideoCollector collector;
@@ -37,11 +38,13 @@ public class ResearchPipeline {
     private final StringRedisTemplate redis;
     private final boolean redisEnabled;
     private final boolean demo;
+    private final int recentDays;
     private final ExecutorService analysts = Executors.newFixedThreadPool(3);
 
     public ResearchPipeline(ResearchStore store, VideoService videos, VideoCollector collector, AiGateway ai,
                             VectorIndex vectors, ObjectMapper json, StringRedisTemplate redis,
-                            @Value("${scout.redis}") boolean redisEnabled, @Value("${scout.demo}") boolean demo) {
+                            @Value("${scout.redis}") boolean redisEnabled, @Value("${scout.demo}") boolean demo,
+                            @Value("${scout.recent-days:180}") int recentDays) {
         this.store = store;
         this.videos = videos;
         this.collector = collector;
@@ -51,6 +54,7 @@ public class ResearchPipeline {
         this.redis = redis;
         this.redisEnabled = redisEnabled;
         this.demo = demo;
+        this.recentDays = recentDays;
     }
 
     public boolean demo() { return demo; }
@@ -77,7 +81,11 @@ public class ResearchPipeline {
         List<String> keywords = keywords(task, question, warnings);
         store.stage(task, TaskStatus.SEARCHING, demo ? "加载离线演示材料" : "搜索 B 站视频");
         var examples = demo ? DemoMaterial.forQuestion(question) : List.<DemoMaterial.Example>of();
-        List<Video> candidates = demo ? examples.stream().map(DemoMaterial.Example::video).toList() : search(keywords);
+        // 只看最近 recentDays 天发布的视频，0 表示不限
+        long publishedAfter = demo || recentDays <= 0 ? 0
+                : System.currentTimeMillis() / 1000 - recentDays * 86_400L;
+        List<Video> candidates = demo ? examples.stream().map(DemoMaterial.Example::video).toList()
+                : search(keywords, publishedAfter, warnings);
         List<Work> work = new ArrayList<>();
         int noSubtitles = 0;
         int unavailable = 0;
@@ -187,7 +195,7 @@ public class ResearchPipeline {
         }
         store.complete(task, new Report(demo, overview, claims, excluded, candidates.size(), collected, noSubtitles,
                 unavailable, unreviewed, used, keywords, warnings, productMentions(products, eligible, demo),
-                collectedComments),
+                collectedComments, publishedAfter > 0 ? publishedAfter : null),
                 passagesForFollowup);
         if (!demo && ai.embeddingsConfigured() && !passagesForFollowup.isEmpty()) vectors.enqueue(task, passagesForFollowup);
     }
@@ -216,17 +224,50 @@ public class ResearchPipeline {
         return List.of(clipped(question, 60));
     }
 
-    private List<Video> search(List<String> keywords) {
+    private List<Video> search(List<String> keywords, long publishedAfter, List<String> warnings) {
         var result = new LinkedHashMap<String, Video>();
-        for (int page = 1; page <= 2; page++) {
+        var stale = new HashSet<String>();
+        long apiAfter = publishedAfter; // 传给 B 站的时间范围，B 站不接受时改为 0、只靠本地过滤
+        for (int page = 1; page <= MAX_SEARCH_PAGES; page++) {
+            // 前 2 页照常搜；之后只在有老视频被筛掉、又没凑够时才多翻
+            if (page > 2 && stale.isEmpty()) break;
+            boolean anyResult = false;
             for (String keyword : keywords) {
-                for (Video video : videos.searchAndSave(keyword, page)) {
+                List<Video> found;
+                try {
+                    found = videos.searchAndSave(keyword, page, apiAfter);
+                } catch (BilibiliApiException e) {
+                    // 412 是被限流，按原来的暂停处理；其它错误多半是不认时间参数，去掉参数重搜一次
+                    if (apiAfter == 0 || e.code() == 412) throw e;
+                    apiAfter = 0;
+                    warnings.add("B 站没有接受时间筛选，已改为本地按发布时间过滤。");
+                    found = videos.searchAndSave(keyword, page, 0);
+                }
+                anyResult |= !found.isEmpty();
+                for (Video video : found) {
+                    // B 站不认时间参数时的兜底：本地再按发布时间筛一遍
+                    if (tooOld(video, publishedAfter)) {
+                        stale.add(video.getBvid());
+                        continue;
+                    }
                     result.putIfAbsent(video.getBvid(), video);
-                    if (result.size() == VIDEO_LIMIT) return List.copyOf(result.values());
+                    if (result.size() == VIDEO_LIMIT) return withStaleWarning(result, stale, warnings);
                 }
             }
+            if (!anyResult) break;
         }
+        return withStaleWarning(result, stale, warnings);
+    }
+
+    private static List<Video> withStaleWarning(Map<String, Video> result, Set<String> stale, List<String> warnings) {
+        if (!stale.isEmpty()) warnings.add("B 站返回了 " + stale.size() + " 个超出时间范围的视频，已跳过。");
         return List.copyOf(result.values());
+    }
+
+    // 没有发布时间的不算过期，避免误删
+    static boolean tooOld(Video video, long publishedAfter) {
+        Long pubdate = video.getPubdate();
+        return publishedAfter > 0 && pubdate != null && pubdate > 0 && pubdate < publishedAfter;
     }
 
     private Card analyze(long task, String question, List<Passage> passages, List<Comment> comments) {
@@ -364,16 +405,34 @@ public class ResearchPipeline {
         return result;
     }
 
-    private static List<ProductMention> productMentions(List<ProductEvidence> products, Map<String, Passage> passages,
-                                                       boolean demo) {
+    // 有反馈的独立来源少于这个数，不参与排名
+    static final int MIN_RANKED_SOURCES = 2;
+
+    static List<ProductMention> productMentions(List<ProductEvidence> products, Map<String, Passage> passages,
+                                                boolean demo) {
         record Name(String brand, String product) {}
         var byName = new LinkedHashMap<Name, List<ProductEvidence>>();
         for (ProductEvidence product : products) {
-            var key = new Name(product.brand().toLowerCase(Locale.ROOT), product.product().toLowerCase(Locale.ROOT));
+            String brand = nameKey(product.brand());
+            String model = nameKey(product.product());
+            // AI 常把品牌写进型号（「亚朵二代低枕」），比较前去掉
+            if (!brand.isEmpty() && model.startsWith(brand) && model.length() > brand.length()) {
+                model = model.substring(brand.length());
+            }
+            var key = new Name(brand, model);
             byName.computeIfAbsent(key, ignored -> new ArrayList<>()).add(product);
         }
+        // 原文只说型号、没说品牌的，型号只对得上唯一一个带品牌的组时并过去，避免同款拆成两组
+        for (var name : List.copyOf(byName.keySet())) {
+            if (!name.brand().isEmpty() || name.product().isEmpty()) continue;
+            var owners = byName.keySet().stream()
+                    .filter(other -> !other.brand().isEmpty() && other.product().equals(name.product())).toList();
+            if (owners.size() == 1) byName.get(owners.getFirst()).addAll(byName.remove(name));
+        }
+        // 先按分数，同分时来源多的在前；证据不足的排最后
         var ranked = byName.values().stream().map(group -> scoreProduct(group, passages, demo))
-                .sorted(Comparator.comparing(ProductMention::score, Comparator.nullsLast(Comparator.reverseOrder())))
+                .sorted(Comparator.comparing(ProductMention::score, Comparator.nullsLast(Comparator.reverseOrder()))
+                        .thenComparing(ProductMention::voices, Comparator.reverseOrder()))
                 .toList();
         var result = new ArrayList<ProductMention>(ranked.size());
         Integer previousScore = null;
@@ -400,17 +459,38 @@ public class ResearchPipeline {
                 if (!unique.containsKey(key) && quotes.add(item.quote())) unique.put(key, item);
             }
         }
-        var positive = unique.values().stream().filter(FeedbackEvidence::positive).toList();
-        var negative = unique.values().stream().filter(item -> !item.positive()).toList();
-        int total = positive.size() + negative.size();
-        // One prior observation per direction keeps small samples away from 0 and 100.
-        Integer score = total == 0 ? null : (int) Math.round((positive.size() + 1) * 100.0 / (total + 2));
-        var reasons = java.util.stream.Stream.concat(positive.stream().limit(2), negative.stream().limit(2))
+        // 一个视频算一个来源，一条评论算一个来源；同一来源有好有坏就各记一票
+        var positiveVoices = new LinkedHashMap<String, FeedbackEvidence>();
+        var negativeVoices = new LinkedHashMap<String, FeedbackEvidence>();
+        for (FeedbackEvidence item : unique.values()) {
+            (item.positive() ? positiveVoices : negativeVoices).putIfAbsent(voice(passages.get(item.id())), item);
+        }
+        var voices = new HashSet<String>(positiveVoices.keySet());
+        voices.addAll(negativeVoices.keySet());
+        int commentSources = (int) voices.stream().filter(v -> v.startsWith("c:")).count();
+        int videoSources = voices.size() - commentSources;
+        int votes = positiveVoices.size() + negativeVoices.size();
+        // 好坏各先垫一票，样本少时分数靠近 50
+        Integer score = voices.size() < MIN_RANKED_SOURCES ? null
+                : (int) Math.round((positiveVoices.size() + 1) * 100.0 / (votes + 2));
+        // 理由优先取不同来源
+        var reasons = java.util.stream.Stream.concat(positiveVoices.values().stream().limit(2),
+                        negativeVoices.values().stream().limit(2))
                 .map(item -> new ProductReason(item.positive(), item.quote(), passages.get(item.id()).source(demo))).toList();
         var sources = group.stream().flatMap(product -> product.ids().stream()).distinct().limit(3)
                 .map(id -> passages.get(id).source(demo)).toList();
         var first = group.getFirst();
-        return new ProductMention(first.brand(), first.product(), sources, score, null, total, reasons);
+        return new ProductMention(first.brand(), first.product(), sources, score, null, unique.size(), reasons,
+                videoSources, commentSources);
+    }
+
+    // 分组用：忽略大小写和空白
+    private static String nameKey(String value) {
+        return value.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
+    }
+
+    private static String voice(Passage passage) {
+        return passage.fromComment() ? "c:" + passage.id() : "v:" + passage.bvid();
     }
 
     private static List<Passage> commentPassages(Video video, List<Comment> comments) {

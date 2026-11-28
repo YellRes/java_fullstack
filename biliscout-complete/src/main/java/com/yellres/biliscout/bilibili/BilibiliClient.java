@@ -72,9 +72,19 @@ public class BilibiliClient {
     }
 
     public JsonNode search(String keyword, int page) {
-        return get(api.get().uri("/x/web-interface/wbi/search/type"
-                        + "?keyword={keyword}&search_type={search_type}&page={page}&wts={wts}&w_rid={w_rid}",
-                sign(Map.of("keyword", keyword, "search_type", "video", "page", Integer.toString(page)))), false);
+        return search(keyword, page, 0);
+    }
+
+    // publishedAfter > 0 时让 B 站只返回这之后发布的视频（秒级时间戳）
+    public JsonNode search(String keyword, int page, long publishedAfter) {
+        var params = new HashMap<>(Map.of("keyword", keyword, "search_type", "video", "page", Integer.toString(page)));
+        String uri = "/x/web-interface/wbi/search/type?keyword={keyword}&search_type={search_type}&page={page}";
+        if (publishedAfter > 0) {
+            params.put("pubtime_begin_s", Long.toString(publishedAfter));
+            params.put("pubtime_end_s", Long.toString(Instant.now().getEpochSecond()));
+            uri += "&pubtime_begin_s={pubtime_begin_s}&pubtime_end_s={pubtime_end_s}";
+        }
+        return get(api.get().uri(uri + "&wts={wts}&w_rid={w_rid}", sign(params)), false);
     }
 
     public JsonNode detail(String bvid) {

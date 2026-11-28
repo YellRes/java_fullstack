@@ -26,7 +26,11 @@ public class VideoService {
     }
 
     public List<Video> searchAndSave(String keyword, int page) {
-        JsonNode res = bilibiliClient.search(keyword, page);
+        return searchAndSave(keyword, page, 0);
+    }
+
+    public List<Video> searchAndSave(String keyword, int page, long publishedAfter) {
+        JsonNode res = bilibiliClient.search(keyword, page, publishedAfter);
         int code = res.path("code").asInt();
         if (code != 0) throw new BilibiliApiException(code, "B 站搜索失败");
         List<Video> videos = new ArrayList<>();

@@ -166,7 +166,7 @@ class LivePipelineTest {
 
     @Test
     void usesCommentsAsReportAndFollowupEvidenceWithoutSubtitles() throws Exception {
-        when(bili.search(eq("侧睡 枕头"), anyInt())).thenReturn(JSON.readTree("""
+        when(bili.search(eq("侧睡 枕头"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1}]}}
                 """));
         when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"cid\":10,\"aid\":20}"));
@@ -202,9 +202,12 @@ class LivePipelineTest {
         assertEquals("亚朵", product.brand());
         assertEquals("二代低枕", product.product());
         assertEquals(List.of(source), product.sources());
-        assertEquals(1, product.rank());
-        assertEquals(50, product.score());
+        // 只有一条评论有反馈，不够 2 个独立来源，不排名
+        assertNull(product.rank());
+        assertNull(product.score());
         assertEquals(2, product.feedbackCount());
+        assertEquals(0, product.videoSources());
+        assertEquals(1, product.commentSources());
         assertEquals(List.of("承托挺稳", "侧睡时感觉偏低"),
                 product.reasons().stream().map(com.yellres.biliscout.service.ResearchData.ProductReason::quote).toList());
 
@@ -224,10 +227,56 @@ class LivePipelineTest {
                 Integer.class, BVID));
     }
 
+    private void commentOnlyVideo() {
+        when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"aid\":20}"));
+        when(bili.comments(20, "")).thenReturn(new CommentPage(JSON.readTree("""
+                [{"rpid_str":"123","like":4,"content":{"message":"亚朵二代低枕承托挺稳，侧睡时感觉偏低。"}}]
+                """), ""));
+    }
+
+    @Test
+    void retriesSearchWithoutTimeRangeWhenBilibiliRejectsIt() throws Exception {
+        when(bili.search(eq("侧睡 枕头"), anyInt(), longThat(after -> after > 0)))
+                .thenReturn(JSON.readTree("{\"code\":-400,\"message\":\"请求错误\"}"));
+        when(bili.search(eq("侧睡 枕头"), anyInt(), eq(0L))).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1}]}}
+                """));
+        commentOnlyVideo();
+
+        var report = awaitReport(tasks.create("时间筛选被拒时怎么办？").id());
+        assertEquals(1, report.candidates());
+        assertTrue(report.warnings().contains("B 站没有接受时间筛选，已改为本地按发布时间过滤。"),
+                report.warnings().toString());
+        // 被拒一次后，后面的搜索都不再带时间参数
+        verify(bili, times(1)).search(eq("侧睡 枕头"), anyInt(), longThat(after -> after > 0));
+    }
+
+    @Test
+    void searchesMorePagesWhenOldVideosAreFilteredOut() throws Exception {
+        when(bili.search(eq("侧睡 枕头"), intThat(page -> page <= 2), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"老视频","play":9,"mid":2,"pubdate":1600000000}]}}
+                """));
+        when(bili.search(eq("侧睡 枕头"), eq(3), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1}]}}
+                """));
+        when(bili.search(eq("侧睡 枕头"), eq(4), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[]}}
+                """));
+        commentOnlyVideo();
+
+        var report = awaitReport(tasks.create("老视频太多时多翻几页").id());
+        assertEquals(1, report.candidates());
+        assertTrue(report.warnings().contains("B 站返回了 1 个超出时间范围的视频，已跳过。"),
+                report.warnings().toString());
+        verify(bili).search(eq("侧睡 枕头"), eq(4), anyLong());
+        verify(bili, never()).search(eq("侧睡 枕头"), eq(5), anyLong());
+    }
+
     @Test
     void livePipelineUsesValidatedCitationsAndAppliesItsQuotaUnderConcurrency() throws Exception {
-        when(bili.search(eq("侧睡 枕头"), anyInt())).thenReturn(JSON.readTree("""
-                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1}]}}
+        when(bili.search(eq("侧睡 枕头"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1},
+                {"bvid":"BV1yy411c7mE","title":"三年前的枕头评测","play":900,"mid":2,"pubdate":1600000000}]}}
                 """));
         when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"cid\":10,\"aid\":20}"));
         when(bili.tracks(BVID, 10)).thenReturn(JSON.readTree("""
@@ -249,6 +298,12 @@ class LivePipelineTest {
         var report = awaitReport(id);
         assertFalse(report.demo());
         assertEquals(1, report.candidates());
+        // 默认只看近 180 天：时间范围传给了 B 站，半年前的视频在本地也被跳过
+        long expectedAfter = System.currentTimeMillis() / 1000 - 180 * 86_400L;
+        assertTrue(Math.abs(report.publishedAfter() - expectedAfter) < 600, "publishedAfter=" + report.publishedAfter());
+        verify(bili, atLeastOnce()).search(eq("侧睡 枕头"), anyInt(), eq(report.publishedAfter()));
+        assertTrue(report.warnings().contains("B 站返回了 1 个超出时间范围的视频，已跳过。"), report.warnings().toString());
+        verify(bili, never()).detail("BV1yy411c7mE");
         assertEquals(1, report.findings().size());
         assertEquals("https://www.bilibili.com/video/" + BVID + "/?p=1&t=18",
                 report.findings().getFirst().sources().getFirst().url());
