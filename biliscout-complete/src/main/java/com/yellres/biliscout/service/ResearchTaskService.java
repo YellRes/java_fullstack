@@ -28,12 +28,12 @@ import java.util.concurrent.TimeUnit;
 public class ResearchTaskService {
     private final ResearchStore store;
     private final ResearchPipeline pipeline;
-    private final int dailyLimit;
+    private final long dailyLimit;
     private final ThreadPoolExecutor queue = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(5));
 
     public ResearchTaskService(ResearchStore store, ResearchPipeline pipeline,
-                               @Value("${scout.daily-limit}") int dailyLimit) {
+                               @Value("${scout.daily-limit}") long dailyLimit) {
         this.store = store;
         this.pipeline = pipeline;
         this.dailyLimit = dailyLimit;
