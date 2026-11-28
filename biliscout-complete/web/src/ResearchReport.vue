@@ -22,6 +22,11 @@ function sourceSummary(product: ProductMention) {
 
 // 旧报告按反馈句数计分，没有来源数，说明文字要按旧口径显示
 const bySources = computed(() => props.report.products?.some(p => p.videoSources != null || p.commentSources != null) ?? false)
+// 秒级时间戳 → 2026-05-28
+function day(seconds: number) {
+  return new Date(seconds * 1000).toLocaleDateString('sv-SE')
+}
+
 const ranked = computed(() => props.report.products?.filter(p => p.score != null) ?? [])
 const unranked = computed(() => props.report.products?.filter(p => p.score == null) ?? [])
 </script>
@@ -35,6 +40,7 @@ const unranked = computed(() => props.report.products?.filter(p => p.score == nu
       <div><dt>纳入报告</dt><dd>{{ report.used }}</dd></div>
       <div><dt>排除广告</dt><dd>{{ report.excluded.length }}</dd></div>
     </dl>
+    <p v-if="report.publishedAfter" class="coverage">只看 {{ day(report.publishedAfter) }} 之后发布的视频</p>
     <p class="coverage"><template v-if="report.collectedComments != null">采集评论 {{ report.collectedComments }} 条 · </template>无字幕 {{ report.noSubtitles }} · 未采集 {{ report.unavailable }} · 分析失败 {{ report.unreviewed }}</p>
     <ul v-if="report.warnings.length" class="warning">
       <li v-for="warning in report.warnings" :key="warning">{{ warning }}</li>

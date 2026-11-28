@@ -35,6 +35,7 @@ export type Report = {
   keywords: string[]
   warnings: string[]
   products: ProductMention[]
+  publishedAfter?: number | null
 }
 
 const warnings: Record<string, string> = {

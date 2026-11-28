@@ -24,6 +24,7 @@ java -jar target/biliscout-0.0.1-SNAPSHOT.jar
 | `EMBEDDING_API_KEY` | 开启向量检索。默认使用百炼 `text-embedding-v4` 的 512 维向量。 |
 | `EMBEDDING_BASE_URL` | 按账号所在区域使用百炼工作空间的 OpenAI 兼容地址。 |
 | `SCOUT_DAILY_LIMIT` | 以北京时间计的每日研究配额，默认 5。 |
+| `SCOUT_RECENT_DAYS` | 只研究最近多少天发布的视频，默认 180（约 6 个月），0 表示不限。 |
 | `BILISCOUT_PORT` | 宿主机的本地访问端口，默认 8080。 |
 
 ```powershell

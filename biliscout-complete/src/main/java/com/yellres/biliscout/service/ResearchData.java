@@ -60,7 +60,7 @@ public final class ResearchData {
     public record Report(boolean demo, String overview, List<Claim> findings, List<Excluded> excluded,
                          int candidates, int collected, int noSubtitles, int unavailable, int unreviewed,
                          int used, List<String> keywords, List<String> warnings, List<ProductMention> products,
-                         Integer collectedComments) {
+                         Integer collectedComments, Long publishedAfter) {
         public Report {
             if (products == null) products = List.of();
         }

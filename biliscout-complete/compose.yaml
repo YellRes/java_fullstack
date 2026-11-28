@@ -19,6 +19,7 @@ services:
       EMBEDDING_BASE_URL: ${EMBEDDING_BASE_URL:-https://dashscope.aliyuncs.com/compatible-mode/v1}
       EMBEDDING_MODEL: ${EMBEDDING_MODEL:-text-embedding-v4}
       SCOUT_DAILY_LIMIT: ${SCOUT_DAILY_LIMIT:-5}
+      SCOUT_RECENT_DAYS: ${SCOUT_RECENT_DAYS:-180}
     ports:
       - "127.0.0.1:${BILISCOUT_PORT:-8080}:8080"
     depends_on:
