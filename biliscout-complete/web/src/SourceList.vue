@@ -11,8 +11,15 @@ function timestamp(seconds: number) {
 <template>
   <ul class="sources" aria-label="来源">
     <li v-for="source in sources" :key="source.id">
-      <a v-if="source.url" :href="source.url" target="_blank" rel="noopener noreferrer">{{ source.title }} · {{ timestamp(source.seconds) }} <span aria-hidden="true">↗</span></a>
-      <span v-else>{{ source.title }} · {{ timestamp(source.seconds) }}</span>
+      <a v-if="source.url" class="source" :href="source.url" target="_blank" rel="noopener noreferrer">
+        <span>{{ source.title }}</span>
+        <span class="timestamp">{{ timestamp(source.seconds) }}</span>
+        <span aria-hidden="true">↗</span>
+      </a>
+      <span v-else class="source">
+        <span>{{ source.title }}</span>
+        <span class="timestamp">{{ timestamp(source.seconds) }}</span>
+      </span>
     </li>
   </ul>
 </template>

@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>BiliScout 内测部署指南</title>
+<style>
+  :root {
+    --bg: #f6f7f9; --card: #fff; --text: #1d2330; --muted: #5d6677; --line: #e1e5ec;
+    --accent: #0b6bcb; --accent-soft: #e8f1fb; --warn: #9a5b00; --warn-soft: #fff4dd;
+    --ok: #1a7f4b; --ok-soft: #e6f5ec; --code: #f0f2f6;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14171d; --card: #1c2029; --text: #e6e9ef; --muted: #9aa4b5; --line: #2c323e;
+      --accent: #6db3f5; --accent-soft: #1b2c40; --warn: #f1c069; --warn-soft: #3a2e14;
+      --ok: #6fd39b; --ok-soft: #16301f; --code: #262b36;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--text); line-height: 1.7;
+    font: 16px/1.7 -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif; }
+  main { max-width: 820px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 4px; }
+  h2 { font-size: 20px; margin: 40px 0 12px; }
+  h3 { font-size: 16px; margin: 0 0 6px; }
+  p { margin: 8px 0; }
+  .sub { color: var(--muted); margin-bottom: 24px; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 16px 18px; margin: 12px 0; }
+  .step { display: grid; grid-template-columns: 36px 1fr; gap: 12px; }
+  .num { width: 32px; height: 32px; border-radius: 50%; background: var(--accent-soft); color: var(--accent);
+    font-weight: 700; display: grid; place-items: center; }
+  .note { border-left: 4px solid var(--warn); background: var(--warn-soft); padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
+  .good { border-left: 4px solid var(--ok); background: var(--ok-soft); padding: 10px 14px; border-radius: 6px; margin: 12px 0; }
+  code { background: var(--code); padding: 2px 6px; border-radius: 4px; font: 14px Consolas, "Cascadia Mono", monospace; word-break: break-all; }
+  pre { background: var(--code); padding: 12px 14px; border-radius: 8px; overflow-x: auto; margin: 8px 0; position: relative; }
+  pre code { background: none; padding: 0; word-break: normal; }
+  .copy { position: absolute; top: 6px; right: 6px; border: 1px solid var(--line); background: var(--card); color: var(--muted);
+    border-radius: 6px; padding: 2px 10px; font-size: 12px; cursor: pointer; }
+  .tablewrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; font-size: 15px; }
+  th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+  th { background: var(--accent-soft); }
+  ul { margin: 6px 0; padding-left: 22px; }
+  label.check { display: flex; gap: 10px; align-items: flex-start; padding: 6px 0; cursor: pointer; }
+  label.check input { margin-top: 6px; width: 16px; height: 16px; }
+  a { color: var(--accent); }
+</style>
+</head>
+<body>
+<main>
+  <h1>BiliScout 内测部署指南</h1>
+  <p class="sub">适用场景：两三个人内测 · 在一台 Windows 电脑上跑真实采集 · 用穿透工具把地址发给朋友</p>
+
+  <div class="card">
+    <h3>整体思路</h3>
+    <p>不买服务器。在一台电脑上用 Docker 把应用和数据库一起跑起来，再用穿透工具 cpolar 生成一个外网能访问的地址。
+    这样走的是家用/公司宽带，比云服务器更不容易被 B 站拦。</p>
+    <p>代价：这台电脑要一直开着；朋友每做一次研究，都会消耗你的 DeepSeek 额度和 B 站访问频率。</p>
+  </div>
+
+  <h2>一、新电脑上要准备的东西</h2>
+  <div class="tablewrap"><table>
+    <tr><th>东西</th><th>用途</th><th>说明</th></tr>
+    <tr><td>项目压缩包</td><td>代码本身</td><td><code>biliscout-beta.zip</code>，解压到任意目录（路径里最好不要有中文和空格）</td></tr>
+    <tr><td>Docker Desktop</td><td>运行应用和 3 个数据库</td><td>装好后打开，等左下角变绿。<b>不需要</b>另装 Java、Node、MySQL</td></tr>
+    <tr><td>DeepSeek 密钥</td><td>分析视频内容（必填）</td><td>platform.deepseek.com 注册并充值后创建，国内可直接访问</td></tr>
+    <tr><td>cpolar</td><td>生成给朋友访问的地址</td><td>cpolar.com 注册后下载安装。只自己用的话可以不装</td></tr>
+    <tr><td>B 站登录凭证（选填）</td><td>拿到更多字幕</td><td>浏览器登录 B 站后，在开发者工具的 Cookie 里找 <code>SESSDATA</code> 的值</td></tr>
+  </table></div>
+
+  <h2>二、启动（3 步）</h2>
+
+  <div class="card step"><div class="num">1</div><div>
+    <h3>打开 Docker Desktop</h3>
+    <p>等它完全启动。</p>
+  </div></div>
+
+  <div class="card step"><div class="num">2</div><div>
+    <h3>运行一键启动脚本</h3>
+    <p>在解压出来的目录里打开 PowerShell，运行：</p>
+    <pre><code>powershell -ExecutionPolicy Bypass -File .\start-beta.ps1</code></pre>
+    <p>脚本会依次做这些事：</p>
+    <ul>
+      <li>检查 Docker 有没有在运行</li>
+      <li>第一次运行时自动生成配置文件 <code>.env</code>，数据库密码随机生成，不用你管</li>
+      <li>发现没填 DeepSeek 密钥时，弹出记事本让你填：在 <code>DEEPSEEK_API_KEY=</code> 后面贴上密钥，保存并关闭</li>
+      <li>构建并启动（第一次约 5–15 分钟，之后几十秒）</li>
+      <li>确认跑起来的是真实采集模式，而不是离线演示</li>
+    </ul>
+    <p>看到绿色的「启动成功」就可以打开 <code>http://127.0.0.1:8080</code> 了。</p>
+  </div></div>
+
+  <div class="card step"><div class="num">3</div><div>
+    <h3>自己先测一次</h3>
+    <p>随便输入一个问题开始研究。进度里应该出现「搜索 B 站视频」，报告里的视频链接应该能点开真实的 B 站视频。
+    如果页面右上角还显示「离线演示」，说明没连上真实模式。</p>
+  </div></div>
+
+  <h2>三、发给朋友</h2>
+  <div class="card">
+    <p>cpolar 装好并登录后，按官网「验证」页面的提示绑定一次你的账号令牌，然后另开一个 PowerShell 窗口运行：</p>
+    <pre><code>cpolar http 8080</code></pre>
+    <p>窗口里会出现一个 <code>https://xxxx.cpolar.cn</code> 之类的地址，把它发给朋友即可。这个窗口不能关。</p>
+    <div class="note">
+      <b>这个项目没有登录功能</b>，拿到地址的人都能用。请做到：
+      <ul>
+        <li>地址只发给信得过的人，不要贴到公开群或网上</li>
+        <li>给隧道加访问密码：cpolar 支持访问时先输账号密码，具体写法以 <code>cpolar help http</code> 或本机管理页面 <code>http://127.0.0.1:9200</code> 的隧道设置为准（这一项我没能核实到官方文档，所以不写死命令）</li>
+        <li>用每日次数上限兜底，见下一节</li>
+      </ul>
+    </div>
+    <p>免费版 cpolar 每次重启地址都会变，需要重新发给朋友。</p>
+  </div>
+
+  <h2>四、建议改的两项配置</h2>
+  <div class="card">
+    <p>用记事本打开目录里的 <code>.env</code>，改完后重新运行一次启动脚本生效。</p>
+    <div class="tablewrap"><table>
+      <tr><th>配置项</th><th>默认</th><th>建议</th></tr>
+      <tr><td><code>SCOUT_DAILY_LIMIT</code></td><td>5</td><td>这是<b>所有人一天加起来</b>的研究次数。三个人用可以改成 15–20。它同时是花钱的上限，别设太大</td></tr>
+      <tr><td><code>BILIBILI_SESSDATA</code></td><td>空</td><td>填上能拿到更多字幕。这是你 B 站账号的登录凭证，等同于密码，不要发给别人</td></tr>
+    </table></div>
+    <div class="note"><b>不要改</b> <code>.env</code> 里已经生成的三个数据库密码。数据库第一次启动时就把密码记下了，之后再改会连不上。</div>
+  </div>
+
+  <h2>五、常见问题</h2>
+
+  <div class="card">
+    <h3>下载卡住 / 镜像拉取超时</h3>
+    <p>第一次启动要从 Docker 官方仓库下载 6 个镜像，国内直连经常超时。两个办法：</p>
+    <ul>
+      <li>有代理或 VPN 就先开着，Docker Desktop 的 Settings → Resources → Proxies 里填上代理地址</li>
+      <li>或者在 Settings → Docker Engine 里加国内加速地址（<code>registry-mirrors</code>）。可用的加速地址经常变，需要现查</li>
+    </ul>
+    <p>下载中断后直接重新运行启动脚本即可，已下载的部分不会重来。</p>
+  </div>
+
+  <div class="card">
+    <h3>8080 端口被占用</h3>
+    <p>在 <code>.env</code> 里把 <code>BILISCOUT_PORT=8080</code> 改成别的，比如 8088。之后访问地址和 cpolar 命令里的端口都跟着换。</p>
+  </div>
+
+  <div class="card">
+    <h3>研究失败，提示被 B 站限制</h3>
+    <p>项目会自动放慢并暂停采集。等一段时间再试；填上 <code>BILIBILI_SESSDATA</code> 会好一些。不要短时间内反复重试。</p>
+  </div>
+
+  <div class="card">
+    <h3>常用命令</h3>
+    <div class="tablewrap"><table>
+      <tr><th>想做什么</th><th>命令</th></tr>
+      <tr><td>看运行日志</td><td><code>docker compose logs -f app</code></td></tr>
+      <tr><td>停止（数据保留）</td><td><code>docker compose down</code></td></tr>
+      <tr><td>再次启动</td><td>重新运行 <code>start-beta.ps1</code></td></tr>
+      <tr><td>彻底清空所有数据</td><td><code>docker compose down -v</code>（会删掉所有报告，无法恢复）</td></tr>
+    </table></div>
+  </div>
+
+  <h2>六、上线前自查</h2>
+  <div class="card" id="checks">
+    <label class="check"><input type="checkbox"><span>页面没有显示「离线演示」</span></label>
+    <label class="check"><input type="checkbox"><span>自己跑通过一次研究，报告里的视频链接是真实的 B 站视频</span></label>
+    <label class="check"><input type="checkbox"><span>在报告页追问过一次，能正常回答</span></label>
+    <label class="check"><input type="checkbox"><span><code>SCOUT_DAILY_LIMIT</code> 已按人数调整</span></label>
+    <label class="check"><input type="checkbox"><span>用手机流量（不连家里 Wi-Fi）打开 cpolar 地址，能访问</span></label>
+    <label class="check"><input type="checkbox"><span>电脑已设置为不自动休眠</span></label>
+  </div>
+
+  <h2>七、已知限制</h2>
+  <div class="card">
+    <ul>
+      <li>这套流程写好后<b>还没有在真实环境完整跑过</b>：编写时 Docker 没开、也没有密钥，只验证了脚本语法和编排文件格式。第一次在新电脑上跑就是第一次实测。</li>
+      <li>应用按单实例设计，同一时间多个人发起研究会排队。</li>
+      <li>每次最多研究 30 个视频，字幕只取第一个分 P，评论只取第一批热评。</li>
+      <li>人数超过十来个、或要长期运行时，这个方案就不合适了，应换成云服务器加正式的登录保护。国内服务器绑域名需要先备案。</li>
+    </ul>
+  </div>
+</main>
+<script>
+  // 代码块加复制按钮
+  document.querySelectorAll('pre').forEach(function (pre) {
+    var btn = document.createElement('button');
+    btn.className = 'copy'; btn.textContent = '复制';
+    btn.onclick = function () {
+      navigator.clipboard.writeText(pre.querySelector('code').textContent).then(function () {
+        btn.textContent = '已复制'; setTimeout(function () { btn.textContent = '复制'; }, 1500);
+      });
+    };
+    pre.appendChild(btn);
+  });
+  // 自查清单的勾选状态记在本机
+  document.querySelectorAll('#checks input').forEach(function (box, i) {
+    try { box.checked = localStorage.getItem('bs-check-' + i) === '1'; } catch (e) {}
+    box.onchange = function () { try { localStorage.setItem('bs-check-' + i, box.checked ? '1' : '0'); } catch (e) {} };
+  });
+</script>
+</body>
+</html>
