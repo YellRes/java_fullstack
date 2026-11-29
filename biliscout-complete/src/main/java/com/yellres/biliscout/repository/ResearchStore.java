@@ -14,19 +14,23 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.time.LocalDateTime;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
 @Repository
 public class ResearchStore {
     public record TaskView(Long id, String question, TaskStatus status, LocalDateTime createdAt,
-                           String progress, String error) {
+                           String progress, String error, Integer recentDays) {
         public boolean finished() {
             return status == TaskStatus.DONE || status == TaskStatus.FAILED;
         }
     }
 
-    private static final String TASK = "SELECT id, question, status, created_at, progress, error FROM research_task";
+    private static final String TASK = """
+            SELECT id, question, status, created_at, progress, error, recent_days
+            FROM research_task LEFT JOIN research_task_search ON id = task_id
+            """;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
     private final ResearchTaskMapper mapper;
@@ -40,7 +44,7 @@ public class ResearchStore {
     private List<TaskView> tasks(String sql, Object... parameters) {
         return jdbc.query(sql, (row, i) -> new TaskView(row.getLong("id"), row.getString("question"),
                 TaskStatus.valueOf(row.getString("status")), row.getTimestamp("created_at").toLocalDateTime(),
-                row.getString("progress"), row.getString("error")), parameters);
+                row.getString("progress"), row.getString("error"), row.getObject("recent_days", Integer.class)), parameters);
     }
 
     public Optional<TaskView> task(long id) {
@@ -49,6 +53,11 @@ public class ResearchStore {
 
     public List<TaskView> history() {
         return tasks(TASK + " ORDER BY id DESC LIMIT 50");
+    }
+
+    public List<TaskView> searchHistory(String query) {
+        String literal = query.toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_");
+        return tasks(TASK + " WHERE LOWER(question) LIKE ? ESCAPE '!' ORDER BY id DESC LIMIT 50", "%" + literal + "%");
     }
 
     public Optional<TaskView> active(String key) {
@@ -60,9 +69,10 @@ public class ResearchStore {
     }
 
     @Transactional
-    public TaskView create(ResearchTask task, String key) {
+    public TaskView create(ResearchTask task, String key, int recentDays) {
         mapper.insert(task);
         jdbc.update("UPDATE research_task SET active_key=?, progress=? WHERE id=?", key, "等待后台处理", task.getId());
+        jdbc.update("INSERT INTO research_task_search (task_id, recent_days) VALUES (?, ?)", task.getId(), recentDays);
         return task(task.getId()).orElseThrow();
     }
 

@@ -29,14 +29,17 @@ public class ResearchTaskService {
     private final ResearchStore store;
     private final ResearchPipeline pipeline;
     private final long dailyLimit;
+    private final int defaultRecentDays;
     private final ThreadPoolExecutor queue = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
             new ArrayBlockingQueue<>(5));
 
     public ResearchTaskService(ResearchStore store, ResearchPipeline pipeline,
-                               @Value("${scout.daily-limit}") long dailyLimit) {
+                               @Value("${scout.daily-limit}") long dailyLimit,
+                               @Value("${scout.recent-days:0}") int defaultRecentDays) {
         this.store = store;
         this.pipeline = pipeline;
         this.dailyLimit = dailyLimit;
+        this.defaultRecentDays = Math.max(0, defaultRecentDays);
     }
 
     @PostConstruct
@@ -57,14 +60,23 @@ public class ResearchTaskService {
         return store.history();
     }
 
+    public List<TaskView> searchHistory(String query) {
+        return store.searchHistory(query);
+    }
+
     public Report report(long id) {
         getById(id);
         return store.report(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "报告尚未生成"));
     }
 
-    public synchronized TaskView create(String input) {
+    public TaskView create(String input) {
+        return create(input, null);
+    }
+
+    public synchronized TaskView create(String input, Integer recentDays) {
         String question = input.strip();
-        String key = ResearchPipeline.hash(question.toLowerCase(Locale.ROOT).replaceAll("\\s+", " "));
+        int days = recentDays == null ? defaultRecentDays : recentDays;
+        String key = ResearchPipeline.hash(days + "|" + question.toLowerCase(Locale.ROOT).replaceAll("\\s+", " "));
         var active = store.active(key);
         if (active.isPresent()) return active.get();
         if (!pipeline.ready()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "请配置 DEEPSEEK_API_KEY");
@@ -83,9 +95,9 @@ public class ResearchTaskService {
         task.setQuestion(question);
         task.setStatus(TaskStatus.QUEUED);
         task.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        TaskView saved = store.create(task, key);
+        TaskView saved = store.create(task, key, days);
         try {
-            queue.execute(() -> pipeline.run(saved.id(), question));
+            queue.execute(() -> pipeline.run(saved.id(), question, days));
         } catch (RejectedExecutionException e) {
             store.fail(saved.id(), "后台暂不可用，请重新提交");
         }

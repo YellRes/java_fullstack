@@ -8,6 +8,12 @@ CREATE TABLE IF NOT EXISTS research_task (
   error VARCHAR(255)
 );
 
+CREATE TABLE IF NOT EXISTS research_task_search (
+  task_id BIGINT PRIMARY KEY,
+  recent_days INT NOT NULL,
+  FOREIGN KEY (task_id) REFERENCES research_task (id) ON DELETE CASCADE
+);
+
 CREATE TABLE IF NOT EXISTS video (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   bvid VARCHAR(32) NOT NULL UNIQUE,

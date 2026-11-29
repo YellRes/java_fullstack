@@ -1,29 +1,36 @@
 <script setup lang="ts">
+import { ArrowUpRight } from '@lucide/vue'
 import type { Source } from './research'
 
-defineProps<{ sources: Source[] }>()
+const props = defineProps<{ sources: Source[]; fallbackLabel?: string }>()
 
-function timestamp(seconds: number | null) {
-  if (seconds == null) return '评论'
-  return Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0')
+function sourceLabel(source: Source) {
+  if (source.seconds == null) return props.fallbackLabel ?? (source.commentText ? '评论' : '视频')
+  return Math.floor(source.seconds / 60) + ':' + String(source.seconds % 60).padStart(2, '0')
 }
 </script>
 
 <template>
-  <ul class="sources" aria-label="来源">
-    <li v-for="source in sources" :key="source.id">
-      <a v-if="source.url" class="source" :href="source.url" target="_blank" rel="noopener noreferrer">
-        <span>{{ source.title }}</span>
-        <span class="timestamp">{{ timestamp(source.seconds) }}</span>
-        <span aria-hidden="true">↗</span>
+  <ul v-if="sources.length" class="mt-3 flex flex-col gap-1.5" aria-label="来源">
+    <li v-for="source in sources" :key="source.id" class="min-w-0">
+      <a
+        v-if="source.url"
+        class="flex items-center gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-sm text-foreground no-underline shadow-sm transition-colors hover:bg-accent max-sm:min-h-11"
+        :href="source.url"
+        target="_blank"
+        rel="noopener noreferrer"
+      >
+        <span class="timecode">{{ sourceLabel(source) }}</span>
+        <span class="min-w-0 flex-1 [overflow-wrap:anywhere] max-sm:line-clamp-2 sm:truncate">{{ source.title }}</span>
+        <ArrowUpRight class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       </a>
-      <span v-else class="source">
-        <span>{{ source.title }}</span>
-        <span class="timestamp">{{ timestamp(source.seconds) }}</span>
+      <span v-else class="flex items-center gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-sm shadow-sm">
+        <span class="timecode">{{ sourceLabel(source) }}</span>
+        <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ source.title }}</span>
       </span>
-      <details v-if="source.commentText" class="comment-excerpt">
-        <summary>查看评论摘录</summary>
-        <blockquote>{{ source.commentText }}</blockquote>
+      <details v-if="source.commentText" class="mt-1 text-sm">
+        <summary class="cursor-pointer text-muted-foreground max-sm:min-h-11 max-sm:px-2 max-sm:py-3">查看评论摘录</summary>
+        <blockquote class="mt-1 border-l-2 border-primary/30 pl-3 text-muted-foreground [overflow-wrap:anywhere]">{{ source.commentText }}</blockquote>
       </details>
     </li>
   </ul>

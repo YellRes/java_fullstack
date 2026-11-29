@@ -19,16 +19,18 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 @RestController
 @RequestMapping("/api")
 public class ResearchTaskController {
+    private static final long SSE_TIMEOUT_MS = 1_800_000L;
     private final ResearchTaskService tasks;
     private final ResearchPipeline pipeline;
     private final FollowupService followup;
     private final java.util.concurrent.ScheduledThreadPoolExecutor progress =
-            (java.util.concurrent.ScheduledThreadPoolExecutor) Executors.newScheduledThreadPool(1);
+            (java.util.concurrent.ScheduledThreadPoolExecutor) Executors.newScheduledThreadPool(2);
 
     public ResearchTaskController(ResearchTaskService tasks, ResearchPipeline pipeline, FollowupService followup) {
         this.tasks = tasks;
@@ -43,8 +45,8 @@ public class ResearchTaskController {
     }
 
     @GetMapping("/tasks")
-    public Result<List<TaskView>> history() {
-        return new Result<>(0, "success", tasks.history());
+    public Result<List<TaskView>> history(@RequestParam(name = "q", defaultValue = "") String query) {
+        return new Result<>(0, "success", query.isBlank() ? tasks.history() : tasks.searchHistory(query.strip()));
     }
 
     @GetMapping("/tasks/{id}")
@@ -54,7 +56,7 @@ public class ResearchTaskController {
 
     @PostMapping(value = "/tasks", consumes = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<Result<TaskView>> create(@Valid @RequestBody CreateResearchTaskRequest request) {
-        TaskView saved = tasks.create(request.question());
+        TaskView saved = tasks.create(request.question(), request.recentDays());
         return ResponseEntity.created(URI.create("/api/tasks/" + saved.id()))
                 .body(new Result<>(0, "success", saved));
     }
@@ -73,7 +75,7 @@ public class ResearchTaskController {
     @GetMapping(value = "/tasks/{id}/events", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     public SseEmitter events(@PathVariable long id) {
         TaskView initial = tasks.getById(id);
-        SseEmitter emitter = new SseEmitter(120_000L);
+        SseEmitter emitter = new SseEmitter(SSE_TIMEOUT_MS);
         try {
             emitter.send(SseEmitter.event().name("task").data(initial));
         } catch (java.io.IOException e) {
@@ -85,10 +87,17 @@ public class ResearchTaskController {
             return emitter;
         }
         var last = new AtomicReference<>(initial);
+        var idleTicks = new AtomicInteger();
         var job = progress.scheduleWithFixedDelay(() -> {
             try {
                 TaskView current = tasks.getById(id);
-                if (!current.equals(last.getAndSet(current))) emitter.send(SseEmitter.event().name("task").data(current));
+                if (!current.equals(last.getAndSet(current))) {
+                    idleTicks.set(0);
+                    emitter.send(SseEmitter.event().name("task").data(current));
+                } else if (idleTicks.incrementAndGet() >= 20) {
+                    idleTicks.set(0);
+                    emitter.send(SseEmitter.event().comment("keepalive"));
+                }
                 if (current.finished()) emitter.complete();
             } catch (Exception e) {
                 emitter.completeWithError(e);
@@ -96,7 +105,10 @@ public class ResearchTaskController {
         }, 700, 700, TimeUnit.MILLISECONDS);
         emitter.onError(error -> job.cancel(false));
         emitter.onCompletion(() -> job.cancel(false));
-        emitter.onTimeout(() -> job.cancel(false));
+        emitter.onTimeout(() -> {
+            job.cancel(false);
+            emitter.complete();
+        });
         return emitter;
     }
 

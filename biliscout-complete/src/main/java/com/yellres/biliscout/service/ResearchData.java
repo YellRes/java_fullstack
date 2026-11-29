@@ -45,6 +45,11 @@ public final class ResearchData {
                     videoSources, commentSources);
         }
 
+        ProductMention withoutRanking() {
+            return new ProductMention(brand, product, sources, null, null, feedbackCount, reasons,
+                    videoSources, commentSources);
+        }
+
         int voices() {
             return (videoSources == null ? 0 : videoSources) + (commentSources == null ? 0 : commentSources);
         }
@@ -57,12 +62,16 @@ public final class ResearchData {
     public record Note(String text, List<String> ids, String category) {
         public Note(String text, List<String> ids) { this(text, ids, null); }
     }
+    public record Comparison(String name, Claim assessment) {}
     public record Report(boolean demo, String overview, List<Claim> findings, List<Excluded> excluded,
                          int candidates, int collected, int noSubtitles, int unavailable, int unreviewed,
                          int used, List<String> keywords, List<String> warnings, List<ProductMention> products,
-                         Integer collectedComments, Long publishedAfter) {
+                         Integer collectedComments, Long publishedAfter, Claim conclusion, List<Comparison> comparison,
+                         List<Source> relatedReviews) {
         public Report {
             if (products == null) products = List.of();
+            if (comparison == null) comparison = List.of();
+            if (relatedReviews == null) relatedReviews = List.of();
         }
     }
 }

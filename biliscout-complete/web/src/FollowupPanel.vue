@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue'
+import { Button } from '@/components/ui/button'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Input } from '@/components/ui/input'
 import { jsonPost, type Claim } from './research'
 import SourceList from './SourceList.vue'
 
@@ -71,23 +74,27 @@ onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
-  <section class="followup" aria-labelledby="followup-title">
-    <h2 id="followup-title">继续追问</h2>
-    <form :action="'/api/tasks/' + taskId + '/followup'" method="post" aria-labelledby="followup-title" @submit.prevent="ask(taskId)">
-      <label for="followup-question">追问问题</label>
-      <div class="ask-row">
-        <input id="followup-question" v-model="question" name="question" required maxlength="500" placeholder="例如，视频怎么比较支撑差异？">
-        <button class="primary" :disabled="busy" type="submit">{{ busy ? '回答中…' : '发送' }}</button>
+  <Card class="mt-8 shadow-sm" aria-labelledby="followup-title">
+    <CardHeader>
+      <CardTitle id="followup-title">继续追问</CardTitle>
+    </CardHeader>
+    <CardContent>
+      <form :action="'/api/tasks/' + taskId + '/followup'" method="post" aria-labelledby="followup-title" @submit.prevent="ask(taskId)">
+        <label class="mb-2 block text-sm font-medium" for="followup-question">追问问题</label>
+        <div class="flex flex-col gap-2 sm:flex-row">
+          <Input id="followup-question" v-model="question" class="h-10 min-w-0 bg-background max-sm:min-h-11 sm:flex-1" name="question" required maxlength="500" placeholder="例如，视频怎么比较支撑差异？" />
+          <Button class="h-10 px-4 max-sm:min-h-11 max-sm:w-full" :disabled="busy" type="submit">{{ busy ? '回答中…' : '发送' }}</Button>
+        </div>
+      </form>
+      <div v-if="asked" class="mt-4 border-t border-border pt-4">
+        <strong>{{ asked }}</strong>
+        <p class="mt-1 text-sm text-muted-foreground" role="status">{{ status }}</p>
+        <p v-if="error" class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="alert">{{ error }}</p>
+        <div v-for="(claim, index) in claims" :key="index" class="mt-3">
+          <p>{{ claim.text }}</p>
+          <SourceList :sources="claim.sources" />
+        </div>
       </div>
-    </form>
-    <div v-if="asked" class="answer">
-      <strong>{{ asked }}</strong>
-      <p role="status">{{ status }}</p>
-      <p v-if="error" class="warning" role="alert">{{ error }}</p>
-      <div v-for="(claim, index) in claims" :key="index">
-        <p>{{ claim.text }}</p>
-        <SourceList :sources="claim.sources" />
-      </div>
-    </div>
-  </section>
+    </CardContent>
+  </Card>
 </template>

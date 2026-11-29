@@ -12,6 +12,8 @@ import com.yellres.biliscout.service.VideoCollector;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -21,6 +23,7 @@ import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import tools.jackson.databind.ObjectMapper;
+import tools.jackson.databind.node.ArrayNode;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
@@ -30,8 +33,10 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
@@ -48,6 +53,11 @@ class LivePipelineTest {
     private static final String BVID = "BV1xx411c7mD";
     private static final String CUE_ID = BVID + "-1";
     private static final String COMMENT_ID = BVID + "-c-123";
+    private static final String COMPARISON = "小米18pro 还是 荣耀300？";
+    private static final String BUDGET_QUESTION = "200元以内的机械键盘";
+    private static final String LINGERIE_QUESTION = "200元以内的情趣内衣";
+    private static final String HUB_QUESTION = "mac 上好用的拓展坞";
+    private static final String SHOE_VIDEO = "BV1yy411c7mE";
     private static final CountDownLatch RELEASE = new CountDownLatch(1);
     private static final ObjectMapper JSON = new ObjectMapper();
     private static HttpServer provider;
@@ -64,6 +74,11 @@ class LivePipelineTest {
         provider.createContext("/chat/completions", exchange -> {
             var input = JSON.readTree(exchange.getRequestBody().readAllBytes());
             String material = input.path("messages").path(1).path("content").asString();
+            if (material.contains("评论里怎么说侧睡枕头？") && input.path("model").asString().equals("primary-test")) {
+                exchange.sendResponseHeaders(503, -1);
+                exchange.close();
+                return;
+            }
             String sourceId = material.contains(COMMENT_ID) ? COMMENT_ID : CUE_ID;
             if (input.path("stream").asBoolean()) {
                 String answer = JSON.writeValueAsString(Map.of("text", "记录肩宽和枕头高度", "ids", List.of(sourceId))) + "\n";
@@ -83,7 +98,15 @@ class LivePipelineTest {
             }
             String prompt = input.path("messages").path(0).path("content").asString();
             Map<String, ?> output;
-            if (prompt.contains("1 至 3")) {
+            if (material.contains(COMPARISON)) {
+                output = comparisonResponse(prompt);
+            } else if (material.contains(BUDGET_QUESTION)) {
+                output = budgetResponse(prompt, material);
+            } else if (material.contains(LINGERIE_QUESTION)) {
+                output = lingerieResponse(prompt, material);
+            } else if (material.contains(HUB_QUESTION)) {
+                output = hubResponse(prompt, material);
+            } else if (prompt.contains("识别原问题")) {
                 if (material.contains("侧睡枕头怎么选？")) {
                     try {
                         assertTrue(RELEASE.await(10, TimeUnit.SECONDS));
@@ -91,12 +114,12 @@ class LivePipelineTest {
                         Thread.currentThread().interrupt();
                     }
                 }
-                output = Map.of("keywords", List.of("侧睡 枕头"));
+                output = Map.of("topic", "枕头");
             } else if (prompt.contains("evidenceId")) {
-                output = Map.of("ad", false, "notes", List.of(Map.of("text", "肩宽影响高度",
+                output = Map.of("ad", false, "relevantIds", List.of(CUE_ID), "notes", List.of(Map.of("text", "肩宽影响高度",
                         "ids", List.of(CUE_ID, "fabricated"))));
             } else if (prompt.contains("从 B 站网友评论")) {
-                output = Map.of("ad", true, "notes", List.of(Map.of("text", "有评论提到侧睡时感觉枕头偏低",
+                output = Map.of("ad", true, "relevantIds", List.of(sourceId), "notes", List.of(Map.of("text", "有评论提到侧睡时感觉枕头偏低",
                         "ids", List.of(sourceId, "fabricated"))),
                         "products", List.of(Map.of("brand", "亚朵", "product", "二代低枕", "ids", List.of(sourceId),
                                         "feedback", List.of(
@@ -109,7 +132,7 @@ class LivePipelineTest {
                                 Map.of("brand", "亚朵", "product", "", "ids", List.of("fabricated"))));
             } else {
                 String finding = sourceId.equals(COMMENT_ID) ? "有评论提到侧睡时感觉枕头偏低" : "肩宽影响高度";
-                output = Map.of("overview", "视频中的测试条件", "findings",
+                output = Map.of("conclusion", Map.of("text", finding, "ids", List.of(sourceId)), "findings",
                         List.of(Map.of("text", finding, "ids", List.of(sourceId)),
                                 Map.of("text", "应被过滤", "ids", List.of("fabricated"))));
             }
@@ -125,7 +148,85 @@ class LivePipelineTest {
         provider.start();
         props.add("scout.ai.url", () -> "http://127.0.0.1:" + provider.getAddress().getPort());
         props.add("scout.ai.key", () -> "offline-test");
+        props.add("scout.ai.model", () -> "primary-test");
+        props.add("scout.ai.fallback-model", () -> "fallback-test");
         props.add("scout.embedding.key", () -> "");
+    }
+
+    private static Map<String, ?> comparisonResponse(String prompt) {
+        String ultra = BVID + "-c-124";
+        var xiaomi = Map.of("text", "有评论提到小米18 Pro长焦好用", "ids", List.of(COMMENT_ID));
+        var honorVariant = Map.of("text", "有评论提到荣耀300 Ultra适合人像", "ids", List.of(ultra));
+        if (prompt.contains("识别原问题")) {
+            return Map.of("modelMentions", List.of("小米18pro", "荣耀300"), "comparisonTargets", List.of("荣耀300"));
+        }
+        if (prompt.contains("从 B 站网友评论")) {
+            return Map.of("relevantIds", List.of(COMMENT_ID, ultra), "notes", List.of(xiaomi, honorVariant), "products",
+                    List.of(Map.of("brand", "荣耀", "product", "300 Ultra", "ids", List.of(ultra))));
+        }
+        return Map.of("conclusion", Map.of("text", "推荐荣耀300", "ids", List.of(COMMENT_ID, ultra)),
+                "comparison", List.of(Map.of("name", "荣耀300", "text", "荣耀300适合人像", "ids", List.of(ultra))),
+                "findings", List.of(xiaomi, xiaomi, honorVariant));
+    }
+
+    private static Map<String, ?> budgetResponse(String prompt, String material) {
+        if (prompt.contains("识别原问题")) {
+            return Map.of("topic", "机械键盘");
+        }
+        var keyboard = Map.of("text", "有网友觉得 K87 打字轻松", "ids", List.of(COMMENT_ID));
+        if (!prompt.contains("从 B 站网友评论")) return Map.of("findings", List.of(keyboard));
+
+        boolean shoeVideo = material.contains(SHOE_VIDEO);
+        String shoeId = shoeVideo ? SHOE_VIDEO + "-c-123" : BVID + "-c-124";
+        var shoe = Map.of("text", "鞋子穿起来舒服", "ids", List.of(shoeId));
+        var shoeProduct = Map.of("brand", "迪亚多纳", "product", "", "ids", List.of(shoeId));
+        if (shoeVideo) {
+            return Map.of("relevantIds", List.of(shoeId), "notes", List.of(shoe), "products", List.of(shoeProduct));
+        }
+        var keyboardProduct = Map.of("brand", "", "product", "K87", "ids", List.of(COMMENT_ID));
+        var mixed = Map.of("text", "K87 打字轻松，鞋子也舒服", "ids", List.of(COMMENT_ID, shoeId));
+        return Map.of("relevantIds", List.of(COMMENT_ID), "notes", List.of(keyboard, shoe, mixed),
+                "products", List.of(keyboardProduct, shoeProduct));
+    }
+
+    private static Map<String, ?> lingerieResponse(String prompt, String material) {
+        if (prompt.contains("识别原问题")) {
+            return Map.of("topic", "情趣内衣", "intent", "recommendation",
+                    "keywords", List.of("200元以内", "200元以内 情趣内衣"));
+        }
+        String phoneId = SHOE_VIDEO + "-c-123";
+        return Map.of("relevantIds", List.of(phoneId), "notes", List.of(),
+                "products", List.of(Map.of("brand", "小米", "product", "小米10", "ids", List.of(phoneId),
+                        "feedback", List.of(Map.of("id", phoneId, "stance", "positive", "quote", "拍照不错")))));
+    }
+
+    private static Map<String, ?> hubResponse(String prompt, String material) {
+        if (prompt.contains("识别原问题")) {
+            return Map.of("topic", "拓展坞", "intent", "recommendation", "requiredContext", List.of("mac"),
+                    "comparisonTargets", List.of("mac", "拓展坞"));
+        }
+        String windows = BVID + "-c-124";
+        String question = BVID + "-c-125";
+        String tested = BVID + "-c-126";
+        String secondTest = BVID + "-c-127";
+        String brandOnly = BVID + "-c-128";
+        String linkAsk = BVID + "-c-129";
+        var products = new ArrayList<Map<String, ?>>();
+        products.add(Map.of("product", "W30", "ids", List.of(windows), "feedback",
+                List.of(Map.of("id", windows, "stance", "positive", "quote", "串了五层都能识别"))));
+        products.add(Map.of("product", "Q20", "ids", List.of(question), "feedback",
+                List.of(Map.of("id", question, "stance", "positive", "quote", "可以直接装游戏"))));
+        products.add(Map.of("brand", "海备思", "product", "", "ids", List.of(brandOnly, linkAsk), "feedback",
+                List.of(Map.of("id", brandOnly, "stance", "positive", "quote", "目前没有掉盘情况"),
+                        Map.of("id", linkAsk, "stance", "positive", "quote", "帮我找一下链接"))));
+        if (material.contains(tested)) {
+            products.add(Map.of("product", "D10", "ids", List.of(tested, secondTest), "feedback", List.of(
+                    Map.of("id", tested, "stance", "positive", "quote", "接显示器用了一周没闪屏"),
+                    Map.of("id", secondTest, "stance", "positive", "quote", "读卡和充电可以同时用"))));
+        }
+        return Map.of("relevantIds", List.of(COMMENT_ID, windows, question, tested, secondTest, brandOnly, linkAsk), "notes", List.of(
+                Map.of("text", "有网友提到的具体反馈", "ids", List.of(COMMENT_ID, windows)),
+                Map.of("text", "拓展坞可以装游戏", "ids", List.of(question))), "products", products);
     }
 
     @AfterAll
@@ -138,6 +239,26 @@ class LivePipelineTest {
         for (String table : List.of("followup", "ai_call", "task_source", "report", "research_task")) {
             jdbc.update("DELETE FROM " + table);
         }
+    }
+
+    @Test
+    void searchesOlderHistoryAndTreatsLikeWildcardsAsText() throws Exception {
+        jdbc.update("INSERT INTO research_task (question, status, created_at) VALUES (?, 'DONE', CURRENT_TIMESTAMP)",
+                "Mac 鼠标 100%_款");
+        jdbc.update("INSERT INTO research_task (question, status, created_at) VALUES (?, 'DONE', CURRENT_TIMESTAMP)",
+                "Mac 鼠标 100AB款");
+        for (int index = 0; index < 50; index++) {
+            jdbc.update("INSERT INTO research_task (question, status, created_at) VALUES (?, 'DONE', CURRENT_TIMESTAMP)",
+                    "其他问题 " + index);
+        }
+        assertTrue(tasks.history().stream().noneMatch(task -> task.question().startsWith("Mac")));
+        var request = HttpRequest.newBuilder(URI.create(
+                "http://127.0.0.1:" + port + "/api/tasks?q=mac%20%E9%BC%A0%E6%A0%87%20100%25_")).GET().build();
+        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        var results = JSON.readTree(response.body()).path("data");
+        assertEquals(1, results.size());
+        assertEquals("Mac 鼠标 100%_款", results.get(0).path("question").asString());
     }
 
     @Test
@@ -166,7 +287,7 @@ class LivePipelineTest {
 
     @Test
     void usesCommentsAsReportAndFollowupEvidenceWithoutSubtitles() throws Exception {
-        when(bili.search(eq("侧睡 枕头"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+        when(bili.search(eq("评论里怎么说侧睡枕头？"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1}]}}
                 """));
         when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"cid\":10,\"aid\":20}"));
@@ -191,12 +312,14 @@ class LivePipelineTest {
         assertTrue(report.excluded().isEmpty());
         assertEquals(1, report.findings().size());
         var source = report.findings().getFirst().sources().getFirst();
+        assertEquals(List.of(source), report.conclusion().sources());
         assertEquals(COMMENT_ID, source.id());
         assertNull(source.seconds());
         assertEquals("亚朵二代低枕承托挺稳，侧睡时感觉偏低。", source.commentText());
         assertEquals("https://www.bilibili.com/video/" + BVID + "/", source.url());
-        assertEquals(1, jdbc.queryForObject("SELECT COUNT(*) FROM ai_call WHERE task_id=? AND operation='comment_analysis'",
-                Integer.class, id));
+        assertEquals(List.of("primary-test:false", "fallback-test:true"), jdbc.query("""
+                SELECT model, ok FROM ai_call WHERE task_id=? AND operation='comment_analysis' ORDER BY id
+                """, (row, i) -> row.getString("model") + ":" + row.getBoolean("ok"), id));
         assertEquals(1, report.products().size());
         var product = report.products().getFirst();
         assertEquals("亚朵", product.brand());
@@ -235,46 +358,178 @@ class LivePipelineTest {
     }
 
     @Test
+    void comparisonKeepsExactModelsAndExplainsAnEvidenceGap() throws Exception {
+        when(bili.search(eq(COMPARISON), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"手机评测","play":800,"mid":1}]}}
+                """));
+        when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"aid\":20}"));
+        when(bili.comments(20, "")).thenReturn(new CommentPage(JSON.readTree("""
+                [{"rpid_str":"123","like":4,"content":{"message":"小米 18 Pro 长焦好用。"}},
+                 {"rpid_str":"124","like":3,"content":{"message":"荣耀 300 Ultra 拍人像不错。"}}]
+                """), ""));
+
+        var report = awaitReport(tasks.create(COMPARISON).id());
+        assertEquals(List.of(COMPARISON), report.keywords());
+        verify(bili, never()).search(argThat(query -> !COMPARISON.equals(query)), anyInt(), anyLong());
+        assertNull(report.conclusion());
+        assertTrue(report.overview().contains("缺少可核验的型号反馈：荣耀300"));
+        assertEquals(COMMENT_ID, report.comparison().getFirst().assessment().sources().getFirst().id());
+        assertNull(report.comparison().getLast().assessment());
+        assertTrue(report.products().isEmpty());
+        assertEquals(1, report.findings().size());
+    }
+
+    @Test
+    void searchesTheEntireQuestionAndRejectsUnrelatedCitations() throws Exception {
+        when(bili.search(eq(BUDGET_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"200元通勤鞋"},
+                {"bvid":"BV1xx411c7mD","title":"机械键盘试用","pubdate":1600000000}]}}
+                """));
+        when(bili.detail(SHOE_VIDEO)).thenReturn(JSON.readTree("{\"aid\":21}"));
+        when(bili.comments(21, "")).thenReturn(new CommentPage(JSON.readTree("""
+                [{"rpid_str":"123","content":{"message":"迪亚多纳的鞋子穿起来舒服。"}}]
+                """), ""));
+        when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"aid\":20}"));
+        when(bili.comments(20, "")).thenReturn(new CommentPage(JSON.readTree("""
+                [{"rpid_str":"123","content":{"message":"K87 打字很轻松。"}},
+                 {"rpid_str":"124","content":{"message":"顺便问问这双迪亚多纳的鞋多少钱。"}}]
+                """), ""));
+
+        long id = tasks.create(BUDGET_QUESTION).id();
+        var report = awaitReport(id);
+        assertEquals(0, tasks.getById(id).recentDays());
+        assertNull(report.publishedAfter());
+        verify(bili, atLeastOnce()).search(eq(BUDGET_QUESTION), anyInt(), eq(0L));
+        verify(bili, never()).search(argThat(query -> !BUDGET_QUESTION.equals(query)), anyInt(), anyLong());
+        assertEquals(List.of(BUDGET_QUESTION), report.keywords());
+        assertEquals(2, report.candidates());
+        assertEquals(2, report.collected());
+        assertEquals(1, report.used());
+        assertEquals(1, report.findings().size());
+        assertEquals(COMMENT_ID, report.findings().getFirst().sources().getFirst().id());
+        assertEquals(List.of("K87"), report.products().stream().map(product -> product.product()).toList());
+        assertEquals(List.of(COMMENT_ID), store.passages(id).stream().map(passage -> passage.id()).toList());
+    }
+
+    @Test
+    void dropsStandaloneBudgetKeywordsAndExcludesUnrelatedPhones() throws Exception {
+        when(bili.search(eq("200元以内 情趣内衣"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"200元高性价比手机"}]}}
+                """));
+        when(bili.search(eq(LINGERIE_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[]}}
+                """));
+        when(bili.detail(SHOE_VIDEO)).thenReturn(JSON.readTree("{\"aid\":21}"));
+        when(bili.comments(21, "")).thenReturn(new CommentPage(JSON.readTree("""
+                [{"rpid_str":"123","content":{"message":"小米10拍照不错。"}}]
+                """), ""));
+
+        var report = awaitReport(tasks.create(LINGERIE_QUESTION).id());
+        verify(bili, never()).search(eq("200元以内"), anyInt(), anyLong());
+        assertEquals(List.of("200元以内 情趣内衣", LINGERIE_QUESTION), report.keywords());
+        assertTrue(report.products().isEmpty());
+        assertTrue(report.findings().isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void recommendsOnlyModelsWithActualFeedbackOnMac(boolean hasMacFeedback) throws Exception {
+        when(bili.search(eq(HUB_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"USB 扩展坞可以无限扩展吗？"}]}}
+                """));
+        when(bili.search(eq("mac 扩展坞 评测"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"Mac 用户必备配件！贝尔金七合一扩展坞使用体验"}]}}
+                """));
+        when(bili.search(eq("mac 拓展坞 横评"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[]}}
+                """));
+        when(bili.detail(SHOE_VIDEO)).thenReturn(JSON.readTree("{\"aid\":21}"));
+        when(bili.comments(21, "")).thenReturn(new CommentPage(JSON.createArrayNode(), ""));
+        when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"aid\":20}"));
+        var comments = (ArrayNode) JSON.readTree("""
+                [{"rpid_str":"123","content":{"message":"听说 Windows 最多串五层扩展坞。"}},
+                 {"rpid_str":"124","content":{"message":"我在 Windows 上用 W30 扩展坞串了五层都能识别。"}},
+                 {"rpid_str":"125","content":{"message":"Mac 上用 Q20 扩展坞可以直接装游戏吗"}},
+                 {"rpid_str":"128","content":{"message":"我在 Mac Studio 上用海备思扩展坞，目前没有掉盘情况。"}}]
+                """);
+        if (hasMacFeedback) {
+            comments.add(JSON.readTree("""
+                    {"rpid_str":"126","content":{"message":"我在 MacBook 上用 D10 扩展坞接显示器用了一周没闪屏。"}}
+                    """));
+            comments.add(JSON.readTree("""
+                    {"rpid_str":"127","content":{"message":"我的 Mac mini 接 D10 扩展坞，读卡和充电可以同时用。"}}
+                    """));
+        }
+        comments.add(JSON.readTree("""
+                {"rpid_str":"129","content":{"message":"我在 Mac Studio 上用海备思，帮我找一下链接"}}
+                """));
+        when(bili.comments(20, "")).thenReturn(new CommentPage(comments, ""));
+
+        long id = tasks.create(HUB_QUESTION).id();
+        var report = awaitReport(id);
+        assertEquals(List.of("mac 扩展坞 评测", "mac 拓展坞 横评", HUB_QUESTION), report.keywords());
+        assertEquals(List.of(SHOE_VIDEO), report.relatedReviews().stream().map(source -> source.id()).toList());
+        assertNull(report.conclusion());
+        assertEquals(1, report.findings().size());
+        assertTrue(report.findings().getFirst().text().contains("海备思"));
+        assertTrue(report.findings().getFirst().text().contains("具体型号待确认"));
+        assertEquals("选购线索", report.findings().getFirst().category());
+        if (hasMacFeedback) {
+            assertEquals(List.of("D10"), report.products().stream().map(product -> product.product()).toList());
+            assertEquals(1, report.products().getFirst().rank());
+            assertEquals(Set.of(BVID + "-c-126", BVID + "-c-127", BVID + "-c-128"),
+                    Set.copyOf(store.passages(id).stream().map(passage -> passage.id()).toList()));
+        } else {
+            assertTrue(report.products().isEmpty());
+            assertTrue(report.overview().contains("还不足以给出推荐"));
+            assertEquals(List.of(BVID + "-c-128"), store.passages(id).stream().map(passage -> passage.id()).toList());
+        }
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM ai_call WHERE task_id=? AND operation='summary'",
+                Integer.class, id));
+    }
+
+    @Test
     void retriesSearchWithoutTimeRangeWhenBilibiliRejectsIt() throws Exception {
-        when(bili.search(eq("侧睡 枕头"), anyInt(), longThat(after -> after > 0)))
+        when(bili.search(eq("时间筛选被拒时，侧睡枕头怎么搜？"), anyInt(), longThat(after -> after > 0)))
                 .thenReturn(JSON.readTree("{\"code\":-400,\"message\":\"请求错误\"}"));
-        when(bili.search(eq("侧睡 枕头"), anyInt(), eq(0L))).thenReturn(JSON.readTree("""
+        when(bili.search(eq("时间筛选被拒时，侧睡枕头怎么搜？"), anyInt(), eq(0L))).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1}]}}
                 """));
         commentOnlyVideo();
 
-        var report = awaitReport(tasks.create("时间筛选被拒时怎么办？").id());
+        var report = awaitReport(tasks.create("时间筛选被拒时，侧睡枕头怎么搜？", 180).id());
         assertEquals(1, report.candidates());
         assertTrue(report.warnings().contains("B 站没有接受时间筛选，已改为本地按发布时间过滤。"),
                 report.warnings().toString());
         // 被拒一次后，后面的搜索都不再带时间参数
-        verify(bili, times(1)).search(eq("侧睡 枕头"), anyInt(), longThat(after -> after > 0));
+        verify(bili, times(1)).search(eq("时间筛选被拒时，侧睡枕头怎么搜？"), anyInt(), longThat(after -> after > 0));
     }
 
     @Test
     void searchesMorePagesWhenOldVideosAreFilteredOut() throws Exception {
-        when(bili.search(eq("侧睡 枕头"), intThat(page -> page <= 2), anyLong())).thenReturn(JSON.readTree("""
+        when(bili.search(eq("侧睡枕头老视频太多时多翻几页"), intThat(page -> page <= 2), anyLong())).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"老视频","play":9,"mid":2,"pubdate":1600000000}]}}
                 """));
-        when(bili.search(eq("侧睡 枕头"), eq(3), anyLong())).thenReturn(JSON.readTree("""
+        when(bili.search(eq("侧睡枕头老视频太多时多翻几页"), eq(3), anyLong())).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1}]}}
                 """));
-        when(bili.search(eq("侧睡 枕头"), eq(4), anyLong())).thenReturn(JSON.readTree("""
+        when(bili.search(eq("侧睡枕头老视频太多时多翻几页"), eq(4), anyLong())).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[]}}
                 """));
         commentOnlyVideo();
 
-        var report = awaitReport(tasks.create("老视频太多时多翻几页").id());
+        var report = awaitReport(tasks.create("侧睡枕头老视频太多时多翻几页", 180).id());
         assertEquals(1, report.candidates());
         assertTrue(report.warnings().contains("B 站返回了 1 个超出时间范围的视频，已跳过。"),
                 report.warnings().toString());
-        verify(bili).search(eq("侧睡 枕头"), eq(4), anyLong());
-        verify(bili, never()).search(eq("侧睡 枕头"), eq(5), anyLong());
+        verify(bili).search(eq("侧睡枕头老视频太多时多翻几页"), eq(4), anyLong());
+        verify(bili, never()).search(eq("侧睡枕头老视频太多时多翻几页"), eq(5), anyLong());
     }
 
     @Test
     void livePipelineUsesValidatedCitationsAndAppliesItsQuotaUnderConcurrency() throws Exception {
-        when(bili.search(eq("侧睡 枕头"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+        when(bili.search(argThat(question -> "侧睡枕头怎么选？".equals(question)
+                || question != null && question.startsWith("侧睡枕头并发测试 #")), anyInt(), anyLong())).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"枕头实测","play":800,"mid":1},
                 {"bvid":"BV1yy411c7mE","title":"三年前的枕头评测","play":900,"mid":2,"pubdate":1600000000}]}}
                 """));
@@ -289,19 +544,20 @@ class LivePipelineTest {
                 [{"rpid_str":"123","like":4,"content":{"message":"测试评论"}}]
                 """), ""));
 
-        long id = tasks.create("侧睡枕头怎么选？").id();
+        long id = tasks.create("侧睡枕头怎么选？", 180).id();
         try {
-            assertEquals(id, tasks.create("侧睡枕头怎么选？").id());
+            assertEquals(id, tasks.create("侧睡枕头怎么选？", 180).id());
         } finally {
             RELEASE.countDown();
         }
         var report = awaitReport(id);
         assertFalse(report.demo());
         assertEquals(1, report.candidates());
-        // 默认只看近 180 天：时间范围传给了 B 站，半年前的视频在本地也被跳过
+        assertEquals(180, tasks.getById(id).recentDays());
+        // 选择近 180 天时，时间范围传给 B 站，半年前的视频也会在本地被跳过。
         long expectedAfter = System.currentTimeMillis() / 1000 - 180 * 86_400L;
         assertTrue(Math.abs(report.publishedAfter() - expectedAfter) < 600, "publishedAfter=" + report.publishedAfter());
-        verify(bili, atLeastOnce()).search(eq("侧睡 枕头"), anyInt(), eq(report.publishedAfter()));
+        verify(bili, atLeastOnce()).search(eq("侧睡枕头怎么选？"), anyInt(), eq(report.publishedAfter()));
         assertTrue(report.warnings().contains("B 站返回了 1 个超出时间范围的视频，已跳过。"), report.warnings().toString());
         verify(bili, never()).detail("BV1yy411c7mE");
         assertEquals(1, report.findings().size());
@@ -323,7 +579,7 @@ class LivePipelineTest {
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
             var submissions = java.util.stream.IntStream.range(0, 100).mapToObj(i -> threads.submit(() -> {
                 try {
-                    return tasks.create("并发测试 #" + i).id();
+                    return tasks.create("侧睡枕头并发测试 #" + i, 180).id();
                 } catch (org.springframework.web.server.ResponseStatusException e) {
                     assertEquals(429, e.getStatusCode().value());
                     return 0L;

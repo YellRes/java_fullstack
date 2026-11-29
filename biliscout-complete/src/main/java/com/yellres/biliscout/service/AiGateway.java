@@ -6,7 +6,9 @@ import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.stereotype.Component;
 import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
 import org.springframework.web.client.RestClientResponseException;
+import tools.jackson.core.JacksonException;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.ObjectMapper;
 
@@ -25,10 +27,14 @@ import java.util.function.Function;
 @Component
 public class AiGateway {
     public static final int DIMENSIONS = 512;
-    public static final String VIDEO_PROMPT = "analysis-v4";
-    public static final String COMMENT_PROMPT = "comment_analysis-v3";
+    public static final String VIDEO_PROMPT = "analysis-v7";
+    public static final String COMMENT_PROMPT = "comment_analysis-v7";
     public static final String FOLLOWUP_PROMPT = "followup-v2";
     static final class ConfigurationException extends RuntimeException {}
+    private static final class InvalidResponse extends IllegalStateException {
+        InvalidResponse(String message) { super(message); }
+    }
+    record Answer(JsonNode content, String model) {}
 
     private static final class Usage {
         private Integer input;
@@ -44,6 +50,7 @@ public class AiGateway {
     private final ObjectMapper json;
     private final ResearchStore store;
     private final String model;
+    private final String fallbackModel;
     private final String embeddingModel;
     private final String key;
     private final String embeddingKey;
@@ -51,18 +58,21 @@ public class AiGateway {
 
     public AiGateway(RestClient.Builder builder, ObjectMapper json, ResearchStore store,
                      @Value("${scout.ai.url}") String url, @Value("${scout.ai.key}") String key,
-                     @Value("${scout.ai.model}") String model, @Value("${scout.embedding.url}") String embeddingUrl,
+                     @Value("${scout.ai.model}") String model,
+                     @Value("${scout.ai.fallback-model}") String fallbackModel,
+                     @Value("${scout.embedding.url}") String embeddingUrl,
                      @Value("${scout.embedding.key}") String embeddingKey,
                      @Value("${scout.embedding.model}") String embeddingModel) {
         this.json = json;
         this.store = store;
         this.key = key;
         this.model = model;
+        this.fallbackModel = fallbackModel.strip();
         this.embeddingKey = embeddingKey;
         this.embeddingModel = embeddingModel;
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(6));
-        factory.setReadTimeout(Duration.ofSeconds(35));
+        factory.setReadTimeout(Duration.ofSeconds(55));
         chat = builder.clone().requestFactory(factory).baseUrl(url)
                 .defaultHeaders(h -> h.setBearerAuth(key)).build();
         embedding = builder.clone().requestFactory(factory).baseUrl(embeddingUrl)
@@ -83,25 +93,48 @@ public class AiGateway {
     }
 
     public JsonNode ask(long task, String operation, String prompt, Object input) {
-        return call(task, operation, true, usage -> {
-            var body = request("只输出 JSON 对象。" + prompt, input);
-            body.put("response_format", Map.of("type", "json_object"));
+        return askWithModel(task, operation, prompt, input).content();
+    }
+
+    Answer askWithModel(long task, String operation, String prompt, Object input) {
+        var body = request("只输出 JSON 对象。" + prompt, input);
+        body.put("response_format", Map.of("type", "json_object"));
+        boolean hasFallback = !fallbackModel.isEmpty() && !fallbackModel.equals(model);
+        try {
+            return askModel(task, operation, model, body, !hasFallback);
+        } catch (RuntimeException failure) {
+            if (!hasFallback || !canUseFallback(failure)) throw failure;
+            return askModel(task, operation, fallbackModel, body, false);
+        }
+    }
+
+    private Answer askModel(long task, String operation, String selectedModel, Map<String, Object> body, boolean retry) {
+        body.put("model", selectedModel);
+        return call(task, operation, selectedModel, retry, usage -> {
             var payload = chat.post().uri("/chat/completions").contentType(MediaType.APPLICATION_JSON)
                     .body(body).retrieve().body(JsonNode.class);
-            if (payload == null) throw new IllegalStateException("模型响应为空");
+            if (payload == null) throw new InvalidResponse("模型响应为空");
             usage.read(payload.path("usage"));
             var choice = payload.path("choices").path(0);
             if (!"stop".equals(choice.path("finish_reason").asString())) {
-                throw new IllegalStateException("模型未返回完整结果");
+                throw new InvalidResponse("模型未返回完整结果");
             }
             JsonNode result = json.readTree(choice.path("message").path("content").asString());
-            if (result == null || !result.isObject()) throw new IllegalStateException("模型响应格式有误");
-            return result;
+            if (result == null || !result.isObject()) throw new InvalidResponse("模型响应格式有误");
+            return new Answer(result, selectedModel);
         });
     }
 
+    private boolean canUseFallback(RuntimeException failure) {
+        if (failure instanceof RestClientResponseException response) {
+            return response.getStatusCode().value() == 404 || !permanent(response);
+        }
+        return failure instanceof RestClientException || failure instanceof InvalidResponse
+                || failure instanceof JacksonException;
+    }
+
     public void stream(long task, String prompt, Object input, Consumer<JsonNode> onLine) {
-        call(task, "followup", false, usage -> {
+        call(task, "followup", model, false, usage -> {
             var body = request(prompt, input);
             body.put("stream", true);
             body.put("stream_options", Map.of("include_usage", true));
@@ -149,7 +182,7 @@ public class AiGateway {
 
     public List<String> embed(long task, List<String> inputs) {
         if (!embeddingsConfigured()) throw new IllegalStateException("缺少向量 API Key");
-        return call(task, "embedding", true, usage -> {
+        return call(task, "embedding", embeddingModel, true, usage -> {
             var payload = embedding.post().uri("/embeddings").contentType(MediaType.APPLICATION_JSON)
                     .body(Map.of("model", embeddingModel, "input", inputs, "dimensions", DIMENSIONS,
                             "encoding_format", "float")).retrieve().body(JsonNode.class);
@@ -178,7 +211,7 @@ public class AiGateway {
         });
     }
 
-    private <T> T call(long task, String operation, boolean canRetry, Function<Usage, T> fn) {
+    private <T> T call(long task, String operation, String selectedModel, boolean canRetry, Function<Usage, T> fn) {
         long start = System.nanoTime();
         boolean success = false;
         boolean acquired = false;
@@ -206,12 +239,13 @@ public class AiGateway {
         } finally {
             if (acquired) permits.release();
             String version = switch (operation) {
+                case "rewrite" -> "rewrite-v3";
                 case "video_analysis" -> VIDEO_PROMPT;
                 case "comment_analysis" -> COMMENT_PROMPT;
                 case "followup" -> FOLLOWUP_PROMPT;
                 default -> operation + "-v1";
             };
-            store.logAi(task, operation, operation.equals("embedding") ? embeddingModel : model,
+            store.logAi(task, operation, selectedModel,
                     version, usage.input, usage.output, success, Duration.ofNanos(System.nanoTime() - start).toMillis());
         }
     }
