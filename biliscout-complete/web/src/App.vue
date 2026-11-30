@@ -29,6 +29,7 @@ const {
 const question = shallowRef('')
 const latest = computed(() => history.value.find(task => task.status === 'DONE'))
 const historyOpen = shallowRef(false)
+const taskDate = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'long', day: 'numeric', hour: '2-digit', minute: '2-digit' })
 const desktop = useMediaQuery('(min-width: 48rem)')
 watch(desktop, wide => {
   if (wide) historyOpen.value = false
@@ -49,33 +50,36 @@ function start() {
 
 <template>
   <div class="app-shell min-h-dvh bg-background md:grid md:grid-cols-[17.5rem_minmax(0,1fr)]">
-    <header class="mobile-app-bar sticky top-0 z-20 flex min-w-0 items-center justify-between gap-2 border-b border-border bg-sidebar px-4 pb-2 md:hidden">
-      <a class="min-w-0 rounded-sm text-foreground no-underline" href="#" @click.prevent="start">
-        <strong class="block text-base leading-tight tracking-tight">BiliScout</strong>
-        <span v-if="mode" class="block text-xs text-muted-foreground">{{ mode.demo ? '离线演示' : 'B 站实时' }}</span>
+    <header class="mobile-app-bar sticky top-0 z-20 flex min-w-0 items-center justify-between gap-2 border-b border-sidebar-border bg-sidebar px-4 pb-2 text-sidebar-foreground md:hidden">
+      <a class="flex min-w-0 items-center gap-2.5 rounded-sm text-sidebar-foreground no-underline" href="#" @click.prevent="start">
+        <span class="brand-mark size-8 rounded-lg" aria-hidden="true"></span>
+        <span class="min-w-0">
+          <strong class="block text-base leading-tight font-semibold tracking-tight">BiliScout</strong>
+          <span v-if="mode" class="block text-xs text-muted-foreground">{{ mode.demo ? '离线演示' : 'B 站实时采集' }}</span>
+        </span>
       </a>
       <div class="flex shrink-0 items-center gap-1.5">
         <DialogRoot v-model:open="historyOpen">
           <DialogTrigger as-child>
-            <Button class="min-h-11 px-2.5" type="button" variant="outline">
+            <Button class="min-h-11 border-sidebar-border bg-transparent px-2.5 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground dark:border-sidebar-border dark:bg-transparent dark:hover:bg-sidebar-accent" type="button" variant="outline">
               <History aria-hidden="true" />
               研究记录
               <span v-if="runningTasks.length" class="size-1.5 rounded-full bg-primary" aria-hidden="true"></span>
             </Button>
           </DialogTrigger>
           <DialogPortal>
-            <DialogOverlay class="fixed inset-0 z-40 bg-foreground/35" />
+            <DialogOverlay class="fixed inset-0 z-40 bg-black/50" />
             <DialogContent
               :aria-describedby="undefined"
-              class="mobile-history fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full max-w-xl flex-col rounded-t-2xl border border-border bg-sidebar text-sidebar-foreground shadow-lg outline-none"
+              class="mobile-history fixed inset-x-0 bottom-0 z-50 mx-auto flex w-full max-w-xl flex-col rounded-t-2xl border border-sidebar-border bg-sidebar text-sidebar-foreground shadow-2xl outline-none"
             >
-              <div class="flex shrink-0 items-center justify-between gap-3 border-b border-border px-4 py-2">
+              <div class="flex shrink-0 items-center justify-between gap-3 border-b border-sidebar-border px-4 py-2">
                 <div>
                   <DialogTitle class="text-lg font-semibold">研究记录</DialogTitle>
                   <p v-if="runningTasks.length" class="text-xs text-muted-foreground">{{ runningTasks.length }} 项进行中</p>
                 </div>
                 <DialogClose as-child>
-                  <Button class="min-h-11" type="button" variant="ghost">关闭</Button>
+                  <Button class="min-h-11 text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-foreground" type="button" variant="ghost">关闭</Button>
                 </DialogClose>
               </div>
               <div class="flex min-h-0 flex-col px-2.5 py-2">
@@ -84,42 +88,43 @@ function start() {
             </DialogContent>
           </DialogPortal>
         </DialogRoot>
-        <Button class="min-h-11 px-2.5" type="button" aria-label="新建选购" @click="start">
+        <Button class="min-h-11 px-2.5 dark:border-sidebar-border dark:bg-transparent dark:hover:bg-sidebar-accent" variant="outline" type="button" aria-label="新建选购" @click="start">
           <Plus aria-hidden="true" /> 新建
         </Button>
       </div>
     </header>
-    <aside class="hidden bg-sidebar md:sticky md:top-0 md:flex md:h-dvh md:flex-col md:border-r md:border-sidebar-border">
-      <div class="flex items-center justify-between gap-3 px-4 py-4 md:block md:px-4 md:pt-6">
-        <div class="flex items-center gap-3">
-          <span class="grid size-10 place-items-center rounded-xl bg-primary text-primary-foreground shadow-sm" aria-hidden="true">
-            <span class="ml-0.5 block h-0 w-0 border-y-[6px] border-l-[10px] border-y-transparent border-l-current"></span>
+    <aside class="hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-dvh md:flex-col">
+      <div class="px-4 pt-6 pb-4">
+        <a class="flex items-center gap-3 rounded-md text-sidebar-foreground no-underline" href="#" @click.prevent="start">
+          <span class="brand-mark size-10 rounded-xl" aria-hidden="true"></span>
+          <span>
+            <strong class="block text-lg leading-none font-semibold tracking-tight">BiliScout</strong>
+            <small class="mt-1.5 block text-xs text-muted-foreground">B 站视频选购调研</small>
           </span>
-          <div>
-            <strong class="block text-lg leading-none tracking-tight">BiliScout</strong>
-            <small class="mt-1 block text-xs text-muted-foreground">选购助手</small>
-          </div>
-        </div>
-        <Button class="h-10 md:mt-5 md:w-full" type="button" @click="start">
+        </a>
+        <Button class="mt-6 h-10 w-full justify-start gap-2 bg-card px-3 dark:border-sidebar-border dark:bg-card dark:hover:bg-sidebar-accent" variant="outline" type="button" @click="start">
           <Plus />
           新建选购
         </Button>
       </div>
       <nav class="flex min-h-0 min-w-0 flex-1 flex-col px-3 pb-3" aria-label="研究记录">
-        <h2 class="mb-2 px-2 text-xs font-medium text-muted-foreground">
-          研究记录<template v-if="runningTasks.length"> · {{ runningTasks.length }} 项进行中</template>
+        <h2 class="eyebrow mb-2 flex items-center justify-between px-2">
+          <span>研究记录</span>
+          <span v-if="runningTasks.length" class="inline-flex items-center gap-1.5 font-medium tracking-normal text-sidebar-primary">
+            <span class="size-1.5 rounded-full bg-sidebar-primary motion-safe:animate-pulse" aria-hidden="true"></span>{{ runningTasks.length }} 项进行中
+          </span>
         </h2>
         <ResearchHistory :tasks="history" :selected-id="selected?.id" @open="openHistoryTask" />
       </nav>
     </aside>
     <main class="min-w-0">
-      <header class="hidden min-h-14 items-center justify-between gap-3 border-b border-border bg-card/80 px-8 backdrop-blur md:flex">
+      <header class="sticky top-0 z-10 hidden min-h-14 items-center justify-between gap-3 border-b border-border bg-background px-8 md:flex">
         <div class="flex min-w-0 flex-wrap items-center gap-2 text-sm">
-          <a class="font-medium text-foreground no-underline hover:underline" href="#" @click.prevent="start">选购工作台</a>
+          <a class="font-medium text-foreground no-underline hover:text-primary" href="#" @click.prevent="start">选购工作台</a>
           <span v-if="selected" class="truncate text-muted-foreground">/ {{ report ? '研究报告' : '任务详情' }}</span>
         </div>
-        <Badge v-if="mode" variant="secondary" class="h-6 gap-1.5 px-2.5">
-          <span class="size-1.5 rounded-full" :class="mode.demo ? 'bg-amber-600' : 'bg-emerald-600'"></span>
+        <Badge v-if="mode" variant="outline" class="h-6 gap-1.5 px-2.5 text-muted-foreground">
+          <span class="size-1.5 rounded-full" :class="mode.demo ? 'bg-warning' : 'bg-good'"></span>
           {{ mode.demo ? '离线演示' : 'B 站实时采集' }}
         </Badge>
       </header>
@@ -135,10 +140,16 @@ function start() {
             <Button class="max-sm:min-h-11" size="sm" variant="ghost" type="button" @click="dismissNotice">关闭</Button>
           </div>
         </div>
-        <p v-if="error" class="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="alert">{{ error }}</p>
+        <p v-if="error" class="mb-4 rounded-lg notice-warn px-3 py-2 text-sm" role="alert">{{ error }}</p>
         <div v-if="selected" class="mx-auto max-w-3xl">
-          <h1 class="text-2xl leading-tight font-semibold tracking-tight [overflow-wrap:anywhere] sm:text-4xl sm:text-balance">{{ selected.question }}</h1>
-          <div v-if="selected.status === 'FAILED'" class="mt-4 rounded-lg border border-amber-200 bg-amber-50 px-3 py-3 text-sm text-amber-950" role="alert">
+          <h1 class="text-3xl leading-[1.15] font-semibold tracking-[-0.035em] [overflow-wrap:anywhere] sm:text-[2.75rem]">{{ selected.question }}</h1>
+          <p v-if="selected.createdAt" class="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">
+            <time :datetime="selected.createdAt + 'Z'">{{ taskDate.format(new Date(selected.createdAt + 'Z')) }}</time>
+            <template v-if="!mode?.demo">
+              <span>{{ selected.recentDays ? `只看近 ${Math.round(selected.recentDays / 30)} 个月的视频` : '不限视频发布时间' }}</span>
+            </template>
+          </p>
+          <div v-if="selected.status === 'FAILED'" class="mt-4 rounded-lg notice-warn px-3 py-3 text-sm" role="alert">
             <p>{{ selected.error || '研究失败。' }}</p>
             <Button class="mt-3 h-10" variant="outline" type="button" :disabled="submitting" @click="submit(selected.question, selected.recentDays ?? undefined)">重新研究</Button>
           </div>

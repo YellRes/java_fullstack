@@ -57,7 +57,7 @@ const progressPercent = computed(() => {
 
 const progressSummary = computed(() => {
   if (parsedCounts.value) {
-    return `${parsedCounts.value.current} / ${parsedCounts.value.total} · ${progressPercent.value}%`
+    return `${parsedCounts.value.current} / ${parsedCounts.value.total}（${progressPercent.value}%）`
   }
   return `${progressPercent.value}%`
 })
@@ -113,7 +113,7 @@ const formattedElapsed = computed(() => {
       <Badge variant="secondary" class="gap-1.5">
         <span
           class="size-1.5 rounded-full"
-          :class="isDoneError ? 'bg-amber-600' : 'bg-primary status-dot-pulse'"
+          :class="isDoneError ? 'bg-warning' : 'bg-primary status-dot-pulse'"
           aria-hidden="true"
         ></span>
         {{ badgeText }}
@@ -197,7 +197,7 @@ const formattedElapsed = computed(() => {
     >
       <span>任务已在后台持续运行，关闭页面或切换提问都不会中断，稍后回来可继续查看。</span>
       <Button class="max-sm:min-h-11" variant="outline" size="sm" type="button" @click="emit('leave')">
-        先去搜别的 · 后台继续
+        先去搜别的，后台继续
       </Button>
     </div>
   </div>
@@ -246,7 +246,7 @@ const formattedElapsed = computed(() => {
   background: linear-gradient(
     90deg,
     var(--primary) 0%,
-    color-mix(in oklch, var(--primary) 65%, white) 50%,
+    color-mix(in oklch, var(--primary) 60%, var(--background)) 50%,
     var(--primary) 100%
   );
   background-size: 200% 100%;

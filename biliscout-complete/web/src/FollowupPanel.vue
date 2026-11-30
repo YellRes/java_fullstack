@@ -35,7 +35,7 @@ async function ask(taskId: number) {
     try { value = JSON.parse(data) } catch { value = data }
     if (type === 'claim') claims.value.push(value as Claim)
     if (type === 'status' || type === 'insufficient') status.value = String(value)
-    if (type === 'retrieval') status.value = '检索方式 · ' + value
+    if (type === 'retrieval') status.value = '检索方式：' + value
     if (type === 'failure') throw new Error(String(value))
     if (type === 'done') done = true
   }
@@ -74,7 +74,7 @@ onBeforeUnmount(() => request?.abort())
 </script>
 
 <template>
-  <Card class="mt-8 shadow-sm" aria-labelledby="followup-title">
+  <Card class="rounded-2xl ring-border" aria-labelledby="followup-title">
     <CardHeader>
       <CardTitle id="followup-title">继续追问</CardTitle>
     </CardHeader>
@@ -89,7 +89,7 @@ onBeforeUnmount(() => request?.abort())
       <div v-if="asked" class="mt-4 border-t border-border pt-4">
         <strong>{{ asked }}</strong>
         <p class="mt-1 text-sm text-muted-foreground" role="status">{{ status }}</p>
-        <p v-if="error" class="mt-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-950" role="alert">{{ error }}</p>
+        <p v-if="error" class="mt-2 rounded-lg notice-warn px-3 py-2 text-sm" role="alert">{{ error }}</p>
         <div v-for="(claim, index) in claims" :key="index" class="mt-3">
           <p>{{ claim.text }}</p>
           <SourceList :sources="claim.sources" />

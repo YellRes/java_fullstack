@@ -1,47 +1,87 @@
-@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@500;600&family=Noto+Sans+SC:wght@400;500;600;700&family=Outfit:wght@500;600;700&display=swap');
 @import "tailwindcss";
 @import "tw-animate-css";
 
-@custom-variant dark (&:is(.dark *));
+/* 深色跟随系统设置 */
+@custom-variant dark (@media (prefers-color-scheme: dark));
 
+/*
+ * 界面 90% 以上中性色：白底、近黑文字、1px 细线分层；
+ * 蓝色只给主按钮、链接、焦点和第 1 名，不给大面积底色。
+ */
 :root {
-  --radius: 0.8rem;
-  --background: oklch(0.975 0.008 230);
-  --foreground: oklch(0.24 0.03 250);
-  --card: oklch(1 0 0);
-  --card-foreground: oklch(0.24 0.03 250);
-  --popover: oklch(1 0 0);
-  --popover-foreground: oklch(0.24 0.03 250);
-  --primary: oklch(0.46 0.075 196);
-  --primary-foreground: oklch(0.985 0.01 196);
-  --secondary: oklch(0.95 0.012 220);
-  --secondary-foreground: oklch(0.28 0.03 245);
-  --muted: oklch(0.955 0.01 230);
-  --muted-foreground: oklch(0.48 0.03 245);
-  --accent: oklch(0.94 0.025 196);
-  --accent-foreground: oklch(0.34 0.06 196);
-  --destructive: oklch(0.55 0.2 25);
-  --border: oklch(0.9 0.012 230);
-  --input: oklch(0.9 0.012 230);
-  --ring: oklch(0.55 0.07 196);
-  --chart-1: oklch(0.46 0.075 196);
-  --chart-2: oklch(0.6 0.12 184);
-  --chart-3: oklch(0.45 0.06 250);
-  --chart-4: oklch(0.75 0.12 85);
-  --chart-5: oklch(0.65 0.16 40);
-  --sidebar: oklch(0.985 0.006 230);
-  --sidebar-foreground: oklch(0.24 0.03 250);
-  --sidebar-primary: oklch(0.46 0.075 196);
-  --sidebar-primary-foreground: oklch(0.985 0.01 196);
-  --sidebar-accent: oklch(0.94 0.025 196);
-  --sidebar-accent-foreground: oklch(0.34 0.06 196);
-  --sidebar-border: oklch(0.9 0.012 230);
-  --sidebar-ring: oklch(0.55 0.07 196);
+  --radius: 0.75rem;
+  --ink: #111111;
+  --background: #ffffff;
+  --foreground: var(--ink);
+  --card: #ffffff;
+  --card-foreground: var(--ink);
+  --popover: #ffffff;
+  --popover-foreground: var(--ink);
+  --primary: #1a4be0;
+  --primary-foreground: #ffffff;
+  --secondary: #f4f4f4;
+  --secondary-foreground: var(--ink);
+  --muted: #f4f4f4;
+  --muted-foreground: #6b6b6b;
+  --accent: #f4f4f4;
+  --accent-foreground: var(--ink);
+  --destructive: #c62a1f;
+  --border: color-mix(in srgb, var(--ink) 11%, transparent);
+  --input: color-mix(in srgb, var(--ink) 16%, transparent);
+  --ring: #1a4be0;
+  --good: #16794a;
+  --good-soft: #e7f4ec;
+  --warning: #c98a04;
+  --warning-foreground: #6b4a00;
+  --chart-1: #1a4be0;
+  --chart-2: #111111;
+  --chart-3: #16794a;
+  --chart-4: #c98a04;
+  --chart-5: #6b6b6b;
+  --sidebar: #fafafa;
+  --sidebar-foreground: var(--ink);
+  --sidebar-primary: #1a4be0;
+  --sidebar-primary-foreground: #ffffff;
+  --sidebar-accent: #efefef;
+  --sidebar-accent-foreground: var(--ink);
+  --sidebar-border: color-mix(in srgb, var(--ink) 9%, transparent);
+  --sidebar-ring: #1a4be0;
+  --lift-shadow: 0 10px 24px color-mix(in srgb, var(--ink) 8%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    color-scheme: dark;
+    --ink: #e9edf3;
+    --background: #0a0d14;
+    --card: #10141d;
+    --popover: #131824;
+    --primary: #5ab9fc;
+    --primary-foreground: #0a0d14;
+    --secondary: #161b27;
+    --muted: #161b27;
+    --muted-foreground: #8f98a8;
+    --accent: #161b27;
+    --destructive: #ff7a6b;
+    --ring: #5ab9fc;
+    --good: #5fd39a;
+    --good-soft: #10291e;
+    --warning: #f2c14e;
+    --warning-foreground: #f2d68f;
+    --chart-1: #5ab9fc;
+    --sidebar: #0d1119;
+    --sidebar-primary: #5ab9fc;
+    --sidebar-primary-foreground: #0a0d14;
+    --sidebar-accent: #171d2a;
+    --sidebar-ring: #5ab9fc;
+    --lift-shadow: 0 10px 24px rgb(0 0 0 / 0.35);
+  }
 }
 
 @theme inline {
-  --font-sans: "Outfit", "Noto Sans SC", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* Geist 打包在项目里；中文落到系统字体 */
+  --font-sans: "Geist Variable", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Noto Sans CJK SC", system-ui, sans-serif;
+  --font-mono: "Geist Mono Variable", ui-monospace, Consolas, monospace;
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
   --color-sidebar-border: var(--sidebar-border);
@@ -56,6 +96,10 @@
   --color-chart-3: var(--chart-3);
   --color-chart-2: var(--chart-2);
   --color-chart-1: var(--chart-1);
+  --color-good: var(--good);
+  --color-good-soft: var(--good-soft);
+  --color-warning: var(--warning);
+  --color-warning-foreground: var(--warning-foreground);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -89,6 +133,11 @@
   }
   body {
     @apply bg-background font-sans text-foreground antialiased;
+    font-feature-settings: "ss01", "cv11";
+  }
+  h1, h2, h3 {
+    text-wrap: balance;
+    letter-spacing: -0.025em;
   }
   button, summary {
     cursor: pointer;
@@ -96,19 +145,152 @@
   button:disabled {
     cursor: not-allowed;
   }
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  /* 折叠区块：去掉浏览器默认三角，换成统一的箭头 */
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    list-style: none;
+    border-radius: var(--radius-md);
+    transition: color 150ms;
+  }
+  summary::-webkit-details-marker {
+    display: none;
+  }
+  summary::before {
+    content: '';
+    flex-shrink: 0;
+    width: 0.4rem;
+    height: 0.4rem;
+    margin-inline: 0.1rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    opacity: 0.55;
+    transform: rotate(-45deg);
+    transition: transform 150ms;
+  }
+  details[open] > summary::before {
+    transform: rotate(45deg);
+  }
+  summary:hover {
+    color: var(--foreground);
+  }
 }
 
+/* 悬停反馈：按钮上浮 1px、按下微缩；主按钮悬停时颜色向墨色靠 14% */
+[data-slot="button"] {
+  transition: transform 150ms ease-out, background-color 150ms, border-color 150ms, color 150ms;
+}
+@media (hover: hover) {
+  [data-slot="button"]:hover:not(:disabled) {
+    transform: translateY(-1px);
+    transition-duration: 150ms;
+  }
+  [data-slot="button"].bg-primary:hover:not(:disabled) {
+    background-color: color-mix(in oklch, var(--primary) 86%, var(--ink));
+  }
+}
+[data-slot="button"]:active:not(:disabled) {
+  transform: scale(0.985);
+  transition-duration: 90ms;
+}
+
+/* 可点击的卡片：上浮 2px，边框加深，带一点阴影 */
+.lift {
+  transition: transform 180ms ease-out, border-color 180ms, box-shadow 180ms;
+}
+@media (hover: hover) {
+  .lift:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--ink) 22%, transparent);
+    box-shadow: var(--lift-shadow);
+  }
+}
+
+/* 首页进场：加载时上滑一次，之后不动 */
+.enter {
+  animation: enter-rise 700ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes enter-rise {
+  from {
+    opacity: 0;
+    transform: translateY(14px);
+  }
+}
+
+/* 视频时间点：等宽数字 */
 .timecode {
   min-width: 3.25rem;
   padding: 0.12rem 0.4rem;
-  border-radius: 0.4rem;
-  background: color-mix(in oklch, var(--primary) 12%, white);
-  color: var(--primary);
+  border-radius: 0.35rem;
+  background: var(--muted);
+  color: var(--foreground);
   font-family: var(--font-mono);
-  font-size: 0.72rem;
-  font-weight: 600;
+  font-size: 0.75rem;
+  font-weight: 500;
   font-variant-numeric: tabular-nums;
-  letter-spacing: 0.02em;
   text-align: center;
   white-space: nowrap;
+}
+
+/* 小标签：13px，不加宽字距 */
+.eyebrow {
+  font-size: 0.8125rem;
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+/* 提示框：跟随主题的黄色 */
+.notice-warn {
+  border: 1px solid color-mix(in oklch, var(--warning) 40%, transparent);
+  background: color-mix(in oklch, var(--warning) 10%, var(--background));
+  color: var(--warning-foreground);
+}
+
+/* 品牌标：墨色方块里的播放键 + 进度条 */
+.brand-mark {
+  position: relative;
+  display: inline-block;
+  flex-shrink: 0;
+  background: var(--ink);
+}
+.brand-mark::before {
+  content: '';
+  position: absolute;
+  top: 24%;
+  left: 39%;
+  width: 28%;
+  height: 32%;
+  background: var(--background);
+  clip-path: polygon(0 0, 100% 50%, 0 100%);
+}
+.brand-mark::after {
+  content: '';
+  position: absolute;
+  left: 22%;
+  right: 22%;
+  bottom: 21%;
+  height: 2px;
+  border-radius: 2px;
+  background: linear-gradient(90deg, var(--primary) 62%, color-mix(in srgb, var(--background) 45%, transparent) 62%);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .enter {
+    animation: none;
+  }
+  [data-slot="button"],
+  .lift {
+    transition: none;
+  }
+  [data-slot="button"]:hover:not(:disabled),
+  [data-slot="button"]:active:not(:disabled),
+  .lift:hover {
+    transform: none;
+  }
 }
