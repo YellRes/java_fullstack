@@ -63,12 +63,11 @@ const warnings: Record<string, string> = {
 export const statusLabel = (status: string) => warnings[status] ?? status
 export const isTaskFinished = (status: string) => status === 'DONE' || status === 'FAILED'
 
-const LAST_TASK_KEY = 'biliscout.lastTaskId'
 const DEFAULT_TITLE = 'BiliScout · 视频调研'
 
-function readSavedTaskId(): number | null {
+function readSavedTaskId(key: string): number | null {
   try {
-    const raw = localStorage.getItem(LAST_TASK_KEY)
+    const raw = localStorage.getItem(key)
     if (!raw) return null
     const id = Number(raw)
     return Number.isInteger(id) && id > 0 ? id : null
@@ -77,10 +76,10 @@ function readSavedTaskId(): number | null {
   }
 }
 
-function writeSavedTaskId(id: number | null) {
+function writeSavedTaskId(key: string, id: number | null) {
   try {
-    if (id == null) localStorage.removeItem(LAST_TASK_KEY)
-    else localStorage.setItem(LAST_TASK_KEY, String(id))
+    if (id == null) localStorage.removeItem(key)
+    else localStorage.setItem(key, String(id))
   } catch {
     // Ignore storage quota or private-mode restrictions.
   }
@@ -88,6 +87,9 @@ function writeSavedTaskId(id: number | null) {
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init)
+  if (response.status === 401 && url.startsWith('/api/tasks')) {
+    window.dispatchEvent(new Event('biliscout:unauthorized'))
+  }
   const data = await response.json().catch(() => null)
   if (!response.ok || data?.code !== 0) {
     throw new Error(data?.message || '服务暂不可用，请稍后重试。')
@@ -99,7 +101,8 @@ export function jsonPost(question: string, recentDays?: number): RequestInit {
   return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ question, recentDays }) }
 }
 
-export function useResearch() {
+export function useResearch(accountId: number) {
+  const lastTaskKey = `biliscout.lastTaskId.${accountId}`
   const mode = shallowRef<{ demo: boolean; ready: boolean }>()
   const history = shallowRef<Task[]>([])
   const selected = shallowRef<Task>()
@@ -110,6 +113,7 @@ export function useResearch() {
   const completedNotice = shallowRef<Task>()
   const runningTasks = computed(() => history.value.filter(task => !isTaskFinished(task.status)))
   let revision = 0
+  let disposed = false
   let events: EventSource | undefined
   let pollTimer: ReturnType<typeof setInterval> | undefined
 
@@ -143,6 +147,7 @@ export function useResearch() {
     try {
       const previous = new Map(history.value.map(task => [task.id, task]))
       const tasks = await api<Task[]>('/api/tasks')
+      if (disposed) return
       history.value = tasks
       for (const task of tasks) {
         const before = previous.get(task.id)
@@ -194,7 +199,7 @@ export function useResearch() {
     report.value = undefined
     error.value = ''
     loading.value = false
-    writeSavedTaskId(null)
+    writeSavedTaskId(lastTaskKey, null)
     window.history.replaceState(null, '', location.pathname + location.search)
   }
 
@@ -210,7 +215,7 @@ export function useResearch() {
     error.value = ''
     loading.value = true
     if (completedNotice.value?.id === id) completedNotice.value = undefined
-    writeSavedTaskId(id)
+    writeSavedTaskId(lastTaskKey, id)
     window.history.replaceState(null, '', '#task-' + id)
 
     try {
@@ -242,6 +247,7 @@ export function useResearch() {
     error.value = ''
     try {
       const created = await api<Task>('/api/tasks', jsonPost(question, recentDays))
+      if (disposed) return
       record(created)
       if (current === revision) void open(created.id, created)
     } catch (problem) {
@@ -254,6 +260,7 @@ export function useResearch() {
   onMounted(async () => {
     try {
       const [config, tasks] = await Promise.all([api<{ demo: boolean; ready: boolean }>('/api/config'), api<Task[]>('/api/tasks')])
+      if (disposed) return
       mode.value = config
       history.value = tasks
       ensurePolling()
@@ -262,7 +269,7 @@ export function useResearch() {
         void open(Number(match[1]))
         return
       }
-      const savedId = readSavedTaskId()
+      const savedId = readSavedTaskId(lastTaskKey)
       const savedTask = savedId != null ? tasks.find(task => task.id === savedId) : undefined
       if (savedTask && revision === 0) {
         void open(savedTask.id, savedTask)
@@ -273,6 +280,8 @@ export function useResearch() {
   })
 
   onBeforeUnmount(() => {
+    disposed = true
+    ++revision
     events?.close()
     stopPolling()
     document.title = DEFAULT_TITLE

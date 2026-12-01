@@ -28,8 +28,10 @@ public class ResearchStore {
     }
 
     private static final String TASK = """
-            SELECT id, question, status, created_at, progress, error, recent_days
-            FROM research_task LEFT JOIN research_task_search ON id = task_id
+            SELECT research_task.id, question, status, created_at, progress, error, recent_days
+            FROM research_task
+            JOIN scout_account_task own ON own.task_id = id
+            LEFT JOIN research_task_search ON research_task_search.task_id = id
             """;
     private final JdbcTemplate jdbc;
     private final ObjectMapper json;
@@ -47,21 +49,21 @@ public class ResearchStore {
                 row.getString("progress"), row.getString("error"), row.getObject("recent_days", Integer.class)), parameters);
     }
 
-    public Optional<TaskView> task(long id) {
-        return tasks(TASK + " WHERE id=?", id).stream().findFirst();
+    public Optional<TaskView> task(long account, long id) {
+        return tasks(TASK + " WHERE own.account_id=? AND id=?", account, id).stream().findFirst();
     }
 
-    public List<TaskView> history() {
-        return tasks(TASK + " ORDER BY id DESC LIMIT 50");
+    public List<TaskView> history(long account) {
+        return tasks(TASK + " WHERE own.account_id=? ORDER BY id DESC LIMIT 50", account);
     }
 
-    public List<TaskView> searchHistory(String query) {
+    public List<TaskView> searchHistory(long account, String query) {
         String literal = query.toLowerCase(Locale.ROOT).replace("!", "!!").replace("%", "!%").replace("_", "!_");
-        return tasks(TASK + " WHERE LOWER(question) LIKE ? ESCAPE '!' ORDER BY id DESC LIMIT 50", "%" + literal + "%");
+        return tasks(TASK + " WHERE own.account_id=? AND LOWER(question) LIKE ? ESCAPE '!' ORDER BY id DESC LIMIT 50", account, "%" + literal + "%");
     }
 
-    public Optional<TaskView> active(String key) {
-        return tasks(TASK + " WHERE active_key=?", key).stream().findFirst();
+    public Optional<TaskView> active(long account, String key) {
+        return tasks(TASK + " WHERE own.account_id=? AND active_key=?", account, key).stream().findFirst();
     }
 
     public int countSince(LocalDateTime cutoff) {
@@ -69,11 +71,12 @@ public class ResearchStore {
     }
 
     @Transactional
-    public TaskView create(ResearchTask task, String key, int recentDays) {
+    public TaskView create(long account, ResearchTask task, String key, int recentDays) {
         mapper.insert(task);
         jdbc.update("UPDATE research_task SET active_key=?, progress=? WHERE id=?", key, "等待后台处理", task.getId());
         jdbc.update("INSERT INTO research_task_search (task_id, recent_days) VALUES (?, ?)", task.getId(), recentDays);
-        return task(task.getId()).orElseThrow();
+        jdbc.update("INSERT INTO scout_account_task (task_id, account_id) VALUES (?, ?)", task.getId(), account);
+        return task(account, task.getId()).orElseThrow();
     }
 
     public void stage(long id, TaskStatus state, String detail) {

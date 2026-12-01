@@ -14,6 +14,36 @@ CREATE TABLE IF NOT EXISTS research_task_search (
   FOREIGN KEY (task_id) REFERENCES research_task (id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS scout_account (
+  id BIGINT PRIMARY KEY AUTO_INCREMENT,
+  display_name VARCHAR(60) NOT NULL UNIQUE,
+  password_hash VARCHAR(150)
+);
+
+CREATE TABLE IF NOT EXISTS scout_session (
+  token_hash CHAR(64) PRIMARY KEY,
+  account_id BIGINT NOT NULL,
+  expires_at TIMESTAMP NOT NULL,
+  credential_verified BOOLEAN NOT NULL DEFAULT FALSE,
+  KEY scout_session_expiry (expires_at),
+  FOREIGN KEY (account_id) REFERENCES scout_account (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS scout_account_activation (
+  account_id BIGINT PRIMARY KEY,
+  token_hash CHAR(64) NOT NULL,
+  expires_at TIMESTAMP NOT NULL,
+  FOREIGN KEY (account_id) REFERENCES scout_account (id) ON DELETE CASCADE
+);
+
+CREATE TABLE IF NOT EXISTS scout_account_task (
+  task_id BIGINT PRIMARY KEY,
+  account_id BIGINT NOT NULL,
+  KEY scout_account_task_owner (account_id, task_id),
+  FOREIGN KEY (task_id) REFERENCES research_task (id) ON DELETE CASCADE,
+  FOREIGN KEY (account_id) REFERENCES scout_account (id)
+);
+
 CREATE TABLE IF NOT EXISTS video (
   id BIGINT PRIMARY KEY AUTO_INCREMENT,
   bvid VARCHAR(32) NOT NULL UNIQUE,

@@ -234,11 +234,22 @@ class LivePipelineTest {
         provider.stop(0);
     }
 
+    private HttpClient browser;
+    private long account;
+
     @BeforeEach
-    void clearTaskHistory() {
+    void clearTaskHistory() throws Exception {
         for (String table : List.of("followup", "ai_call", "task_source", "report", "research_task")) {
             jdbc.update("DELETE FROM " + table);
         }
+        browser = HttpClient.newBuilder().cookieHandler(new java.net.CookieManager()).build();
+        var signIn = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/account/register"))
+                .header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(Map.of(
+                        "name", "测试用户-" + java.util.UUID.randomUUID(), "password", "long demo passphrase")))).build();
+        var response = browser.send(signIn, HttpResponse.BodyHandlers.ofString());
+        assertEquals(201, response.statusCode(), response.body());
+        account = JSON.readTree(response.body()).path("data").path("id").asLong();
     }
 
     @Test
@@ -251,10 +262,11 @@ class LivePipelineTest {
             jdbc.update("INSERT INTO research_task (question, status, created_at) VALUES (?, 'DONE', CURRENT_TIMESTAMP)",
                     "其他问题 " + index);
         }
-        assertTrue(tasks.history().stream().noneMatch(task -> task.question().startsWith("Mac")));
+        jdbc.update("INSERT INTO scout_account_task (task_id, account_id) SELECT id, ? FROM research_task", account);
+        assertTrue(tasks.history(account).stream().noneMatch(task -> task.question().startsWith("Mac")));
         var request = HttpRequest.newBuilder(URI.create(
                 "http://127.0.0.1:" + port + "/api/tasks?q=mac%20%E9%BC%A0%E6%A0%87%20100%25_")).GET().build();
-        var response = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        var response = browser.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode());
         var results = JSON.readTree(response.body()).path("data");
         assertEquals(1, results.size());
@@ -303,7 +315,7 @@ class LivePipelineTest {
                 [{"rpid_str":"125","like":1,"content":{"message":"第三页意见"}}]
                 """), "fourth"));
 
-        long id = tasks.create("评论里怎么说侧睡枕头？").id();
+        long id = tasks.create(account, "评论里怎么说侧睡枕头？").id();
         var report = awaitReport(id);
         assertEquals(3, report.collectedComments());
         verify(bili, never()).comments(20, "fourth");
@@ -337,7 +349,7 @@ class LivePipelineTest {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/tasks/" + id + "/followup"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"question\":\"侧睡枕头会偏低吗？\"}")).build();
-        var answer = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        var answer = browser.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, answer.statusCode(), answer.body());
         assertTrue(answer.body().contains(COMMENT_ID), answer.body());
         assertTrue(answer.body().contains("亚朵二代低枕承托挺稳，侧睡时感觉偏低。"), answer.body());
@@ -368,7 +380,7 @@ class LivePipelineTest {
                  {"rpid_str":"124","like":3,"content":{"message":"荣耀 300 Ultra 拍人像不错。"}}]
                 """), ""));
 
-        var report = awaitReport(tasks.create(COMPARISON).id());
+        var report = awaitReport(tasks.create(account, COMPARISON).id());
         assertEquals(List.of(COMPARISON), report.keywords());
         verify(bili, never()).search(argThat(query -> !COMPARISON.equals(query)), anyInt(), anyLong());
         assertNull(report.conclusion());
@@ -395,9 +407,9 @@ class LivePipelineTest {
                  {"rpid_str":"124","content":{"message":"顺便问问这双迪亚多纳的鞋多少钱。"}}]
                 """), ""));
 
-        long id = tasks.create(BUDGET_QUESTION).id();
+        long id = tasks.create(account, BUDGET_QUESTION).id();
         var report = awaitReport(id);
-        assertEquals(0, tasks.getById(id).recentDays());
+        assertEquals(0, tasks.getById(account, id).recentDays());
         assertNull(report.publishedAfter());
         verify(bili, atLeastOnce()).search(eq(BUDGET_QUESTION), anyInt(), eq(0L));
         verify(bili, never()).search(argThat(query -> !BUDGET_QUESTION.equals(query)), anyInt(), anyLong());
@@ -424,7 +436,7 @@ class LivePipelineTest {
                 [{"rpid_str":"123","content":{"message":"小米10拍照不错。"}}]
                 """), ""));
 
-        var report = awaitReport(tasks.create(LINGERIE_QUESTION).id());
+        var report = awaitReport(tasks.create(account, LINGERIE_QUESTION).id());
         verify(bili, never()).search(eq("200元以内"), anyInt(), anyLong());
         assertEquals(List.of("200元以内 情趣内衣", LINGERIE_QUESTION), report.keywords());
         assertTrue(report.products().isEmpty());
@@ -465,7 +477,7 @@ class LivePipelineTest {
                 """));
         when(bili.comments(20, "")).thenReturn(new CommentPage(comments, ""));
 
-        long id = tasks.create(HUB_QUESTION).id();
+        long id = tasks.create(account, HUB_QUESTION).id();
         var report = awaitReport(id);
         assertEquals(List.of("mac 扩展坞 评测", "mac 拓展坞 横评", HUB_QUESTION), report.keywords());
         assertEquals(List.of(SHOE_VIDEO), report.relatedReviews().stream().map(source -> source.id()).toList());
@@ -497,7 +509,7 @@ class LivePipelineTest {
                 """));
         commentOnlyVideo();
 
-        var report = awaitReport(tasks.create("时间筛选被拒时，侧睡枕头怎么搜？", 180).id());
+        var report = awaitReport(tasks.create(account, "时间筛选被拒时，侧睡枕头怎么搜？", 180).id());
         assertEquals(1, report.candidates());
         assertTrue(report.warnings().contains("B 站没有接受时间筛选，已改为本地按发布时间过滤。"),
                 report.warnings().toString());
@@ -518,7 +530,7 @@ class LivePipelineTest {
                 """));
         commentOnlyVideo();
 
-        var report = awaitReport(tasks.create("侧睡枕头老视频太多时多翻几页", 180).id());
+        var report = awaitReport(tasks.create(account, "侧睡枕头老视频太多时多翻几页", 180).id());
         assertEquals(1, report.candidates());
         assertTrue(report.warnings().contains("B 站返回了 1 个超出时间范围的视频，已跳过。"),
                 report.warnings().toString());
@@ -544,16 +556,16 @@ class LivePipelineTest {
                 [{"rpid_str":"123","like":4,"content":{"message":"测试评论"}}]
                 """), ""));
 
-        long id = tasks.create("侧睡枕头怎么选？", 180).id();
+        long id = tasks.create(account, "侧睡枕头怎么选？", 180).id();
         try {
-            assertEquals(id, tasks.create("侧睡枕头怎么选？", 180).id());
+            assertEquals(id, tasks.create(account, "侧睡枕头怎么选？", 180).id());
         } finally {
             RELEASE.countDown();
         }
         var report = awaitReport(id);
         assertFalse(report.demo());
         assertEquals(1, report.candidates());
-        assertEquals(180, tasks.getById(id).recentDays());
+        assertEquals(180, tasks.getById(account, id).recentDays());
         // 选择近 180 天时，时间范围传给 B 站，半年前的视频也会在本地被跳过。
         long expectedAfter = System.currentTimeMillis() / 1000 - 180 * 86_400L;
         assertTrue(Math.abs(report.publishedAfter() - expectedAfter) < 600, "publishedAfter=" + report.publishedAfter());
@@ -569,7 +581,7 @@ class LivePipelineTest {
         var request = HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/api/tasks/" + id + "/followup"))
                 .timeout(Duration.ofSeconds(12)).header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"question\":\"怎么比较肩宽？\"}")).build();
-        var answer = HttpClient.newHttpClient().send(request, HttpResponse.BodyHandlers.ofString());
+        var answer = browser.send(request, HttpResponse.BodyHandlers.ofString());
         assertEquals(200, answer.statusCode(), answer.body());
         assertTrue(answer.body().contains("记录肩宽和枕头高度"), answer.body());
         assertFalse(answer.body().contains("证据无效"), answer.body());
@@ -579,7 +591,7 @@ class LivePipelineTest {
         try (var threads = Executors.newVirtualThreadPerTaskExecutor()) {
             var submissions = java.util.stream.IntStream.range(0, 100).mapToObj(i -> threads.submit(() -> {
                 try {
-                    return tasks.create("侧睡枕头并发测试 #" + i, 180).id();
+                    return tasks.create(account, "侧睡枕头并发测试 #" + i, 180).id();
                 } catch (org.springframework.web.server.ResponseStatusException e) {
                     assertEquals(429, e.getStatusCode().value());
                     return 0L;
@@ -594,17 +606,17 @@ class LivePipelineTest {
                 }
             }
             assertEquals(4, accepted);
-            assertEquals(5, store.history().size());
+            assertEquals(5, store.history(account).size());
         }
     }
 
     private com.yellres.biliscout.service.ResearchData.Report awaitReport(long id) throws InterruptedException {
         long deadline = System.nanoTime() + Duration.ofSeconds(12).toNanos();
         while (System.nanoTime() < deadline) {
-            var task = tasks.getById(id);
+            var task = tasks.getById(account, id);
             if (task.finished()) {
                 assertEquals("DONE", task.status().name(), task.error());
-                return tasks.report(id);
+                return tasks.report(account, id);
             }
             Thread.sleep(40);
         }

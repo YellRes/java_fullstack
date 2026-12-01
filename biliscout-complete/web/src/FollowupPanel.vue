@@ -42,6 +42,10 @@ async function ask(taskId: number) {
 
   try {
     const response = await fetch('/api/tasks/' + taskId + '/followup', { ...jsonPost(query), signal: current.signal })
+    if (response.status === 401) {
+      window.dispatchEvent(new Event('biliscout:unauthorized'))
+      return
+    }
     if (!response.ok) {
       const payload = await response.json().catch(() => null)
       throw new Error(payload?.message || '无法开始追问。')

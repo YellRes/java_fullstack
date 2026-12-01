@@ -11,6 +11,14 @@ import ResearchLoading from './ResearchLoading.vue'
 import ResearchReport from './ResearchReport.vue'
 import { useResearch } from './research'
 
+const props = defineProps<{
+  accountId: number
+  accountName: string
+  accountError: string
+  signingOut: boolean
+}>()
+const emit = defineEmits<{ logout: [] }>()
+
 const {
   mode,
   history,
@@ -25,7 +33,7 @@ const {
   reset,
   open,
   submit,
-} = useResearch()
+} = useResearch(props.accountId)
 const question = shallowRef('')
 const latest = computed(() => history.value.find(task => task.status === 'DONE'))
 const historyOpen = shallowRef(false)
@@ -83,6 +91,10 @@ function start() {
                 </DialogClose>
               </div>
               <div class="flex min-h-0 flex-col px-2.5 py-2">
+                <div class="mb-2 flex items-center justify-between gap-2 border-b border-border px-2 pb-2">
+                  <span class="truncate text-sm" :title="accountName">{{ accountName }}</span>
+                  <Button type="button" variant="ghost" :disabled="signingOut" @click="emit('logout')">退出</Button>
+                </div>
                 <ResearchHistory :tasks="history" :selected-id="selected?.id" @open="openHistoryTask" />
               </div>
             </DialogContent>
@@ -116,6 +128,12 @@ function start() {
         </h2>
         <ResearchHistory :tasks="history" :selected-id="selected?.id" @open="openHistoryTask" />
       </nav>
+      <div class="flex items-center justify-between gap-2 border-t border-border px-4 py-3">
+        <div class="min-w-0">
+          <p class="truncate text-sm font-medium">{{ accountName }}</p>
+        </div>
+        <Button type="button" variant="ghost" :disabled="signingOut" @click="emit('logout')">退出</Button>
+      </div>
     </aside>
     <main class="min-w-0">
       <header class="sticky top-0 z-10 hidden min-h-14 items-center justify-between gap-3 border-b border-border bg-background px-8 md:flex">
@@ -140,7 +158,7 @@ function start() {
             <Button class="max-sm:min-h-11" size="sm" variant="ghost" type="button" @click="dismissNotice">关闭</Button>
           </div>
         </div>
-        <p v-if="error" class="mb-4 rounded-lg notice-warn px-3 py-2 text-sm" role="alert">{{ error }}</p>
+        <p v-if="accountError || error" class="mb-4 rounded-lg notice-warn px-3 py-2 text-sm" role="alert">{{ accountError || error }}</p>
         <div v-if="selected" class="mx-auto max-w-3xl">
           <h1 class="text-3xl leading-[1.15] font-semibold tracking-[-0.035em] [overflow-wrap:anywhere] sm:text-[2.75rem]">{{ selected.question }}</h1>
           <p v-if="selected.createdAt" class="mt-2 flex flex-wrap items-center gap-x-5 gap-y-1 text-sm text-muted-foreground">

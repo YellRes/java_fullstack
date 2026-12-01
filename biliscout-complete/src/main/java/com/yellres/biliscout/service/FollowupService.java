@@ -38,8 +38,8 @@ public class FollowupService {
         this.ai = ai;
     }
 
-    public SseEmitter answer(long task, String question) {
-        boolean demo = tasks.report(task).demo();
+    public SseEmitter answer(long account, long task, String question) {
+        boolean demo = tasks.report(account, task).demo();
         SseEmitter emitter = new SseEmitter(120_000L);
         try {
             executor.execute(() -> stream(task, question, demo, emitter));

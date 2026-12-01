@@ -1,8 +1,24 @@
 @base = http://127.0.0.1:8080
 @taskId = 1
+@demoPassword = example offline passphrase
 
 ### Mode and readiness
 GET {{base}}/api/config
+
+### Register a local demo account (keep response cookies)
+POST {{base}}/api/account/register
+Content-Type: application/json
+
+{"name":"演示用户","password":"{{demoPassword}}"}
+
+### Sign in to the local demo account
+POST {{base}}/api/account
+Content-Type: application/json
+
+{"name":"演示用户","password":"{{demoPassword}}"}
+
+### Current account
+GET {{base}}/api/account
 
 ### Start a research task
 POST {{base}}/api/tasks
@@ -29,3 +45,6 @@ Content-Type: application/json
 Accept: text/event-stream
 
 {"question":"视频里怎么比较肩宽和高度？"}
+
+### Sign out
+POST {{base}}/api/account/logout

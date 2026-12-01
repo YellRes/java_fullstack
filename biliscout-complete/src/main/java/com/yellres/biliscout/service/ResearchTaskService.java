@@ -52,32 +52,32 @@ public class ResearchTaskService {
         queue.shutdownNow();
     }
 
-    public TaskView getById(long id) {
-        return store.task(id).orElseThrow(() -> new TaskNotFoundException(id));
+    public TaskView getById(long account, long id) {
+        return store.task(account, id).orElseThrow(() -> new TaskNotFoundException(id));
     }
 
-    public List<TaskView> history() {
-        return store.history();
+    public List<TaskView> history(long account) {
+        return store.history(account);
     }
 
-    public List<TaskView> searchHistory(String query) {
-        return store.searchHistory(query);
+    public List<TaskView> searchHistory(long account, String query) {
+        return store.searchHistory(account, query);
     }
 
-    public Report report(long id) {
-        getById(id);
+    public Report report(long account, long id) {
+        getById(account, id);
         return store.report(id).orElseThrow(() -> new ResponseStatusException(HttpStatus.CONFLICT, "报告尚未生成"));
     }
 
-    public TaskView create(String input) {
-        return create(input, null);
+    public TaskView create(long account, String input) {
+        return create(account, input, null);
     }
 
-    public synchronized TaskView create(String input, Integer recentDays) {
+    public synchronized TaskView create(long account, String input, Integer recentDays) {
         String question = input.strip();
         int days = recentDays == null ? defaultRecentDays : recentDays;
-        String key = ResearchPipeline.hash(days + "|" + question.toLowerCase(Locale.ROOT).replaceAll("\\s+", " "));
-        var active = store.active(key);
+        String key = ResearchPipeline.hash(account + "|" + days + "|" + question.toLowerCase(Locale.ROOT).replaceAll("\\s+", " "));
+        var active = store.active(account, key);
         if (active.isPresent()) return active.get();
         if (!pipeline.ready()) throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "请配置 DEEPSEEK_API_KEY");
         if (!pipeline.demo()) {
@@ -95,12 +95,12 @@ public class ResearchTaskService {
         task.setQuestion(question);
         task.setStatus(TaskStatus.QUEUED);
         task.setCreatedAt(LocalDateTime.now(ZoneOffset.UTC));
-        TaskView saved = store.create(task, key, days);
+        TaskView saved = store.create(account, task, key, days);
         try {
             queue.execute(() -> pipeline.run(saved.id(), question, days));
         } catch (RejectedExecutionException e) {
             store.fail(saved.id(), "后台暂不可用，请重新提交");
         }
-        return getById(saved.id());
+        return getById(account, saved.id());
     }
 }

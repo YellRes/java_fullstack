@@ -26,12 +26,9 @@ services:
       SCOUT_RECENT_DAYS: ${SCOUT_RECENT_DAYS:-0}
       SCOUT_ALLOW_REMOTE: ${SCOUT_ALLOW_REMOTE:-true}
       SCOUT_ACCESS_PASSWORD: ${SCOUT_ACCESS_PASSWORD:-}
-      SPRING_WEB_RESOURCES_STATIC_LOCATIONS: file:/app/static/,classpath:/static/
     ports:
       - "127.0.0.1:${BILISCOUT_PORT:-8080}:8080"
       - "[::1]:${BILISCOUT_PORT:-8080}:8080"
-    volumes:
-      - ./web/dist:/app/static:ro
     depends_on:
       mysql:
         condition: service_healthy
