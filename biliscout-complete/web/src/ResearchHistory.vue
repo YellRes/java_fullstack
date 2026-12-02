@@ -50,7 +50,7 @@ const historyDate = new Intl.DateTimeFormat('zh-CN', {
     <label class="relative mb-2 block shrink-0">
       <span class="sr-only">搜索研究记录</span>
       <Search class="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-sidebar-foreground/50" aria-hidden="true" />
-      <Input v-model="query" type="search" maxlength="500" placeholder="搜索研究记录" class="h-11 border-sidebar-border bg-sidebar-accent/60 pl-9 text-sidebar-foreground placeholder:text-sidebar-foreground/45 focus-visible:border-sidebar-ring dark:bg-sidebar-accent/60 md:h-9" />
+      <Input v-model="query" type="search" maxlength="500" placeholder="搜索研究记录" class="h-11 border-transparent bg-[var(--glass-card)] pl-9 text-sidebar-foreground placeholder:text-sidebar-foreground/45 focus-visible:border-sidebar-ring dark:bg-[var(--glass-card)] md:h-9" />
     </label>
     <div class="min-h-0 overflow-y-auto overscroll-contain" :aria-busy="searching">
       <p v-if="searching" class="px-2 py-2 text-sm text-muted-foreground" role="status">正在搜索…</p>

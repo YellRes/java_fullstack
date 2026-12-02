@@ -15,7 +15,7 @@ function sourceLabel(source: Source) {
     <li v-for="source in sources" :key="source.id" class="min-w-0">
       <a
         v-if="source.url"
-        class="flex items-center gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-sm text-foreground no-underline transition-colors hover:border-foreground/25 hover:bg-muted max-sm:min-h-11"
+        class="flex items-center gap-2 glass-card rounded-lg border px-2 py-1.5 text-sm text-foreground no-underline transition-colors hover:border-foreground/25 hover:bg-muted max-sm:min-h-11"
         :href="source.url"
         target="_blank"
         rel="noopener noreferrer"
@@ -24,7 +24,7 @@ function sourceLabel(source: Source) {
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere] max-sm:line-clamp-2 sm:truncate">{{ source.title }}</span>
         <ArrowUpRight class="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
       </a>
-      <span v-else class="flex items-center gap-2 rounded-lg border border-border bg-background px-2 py-1.5 text-sm">
+      <span v-else class="flex items-center gap-2 glass-card rounded-lg border px-2 py-1.5 text-sm">
         <span class="timecode">{{ sourceLabel(source) }}</span>
         <span class="min-w-0 flex-1 [overflow-wrap:anywhere]">{{ source.title }}</span>
       </span>

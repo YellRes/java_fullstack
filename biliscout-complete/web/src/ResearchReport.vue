@@ -52,7 +52,7 @@ const stats = computed(() => [
     <section v-if="report.comparison?.length" aria-labelledby="report-comparison">
       <h2 id="report-comparison" class="text-xl font-semibold tracking-tight">型号对比</h2>
       <ul class="mt-4 grid gap-3 sm:grid-cols-2">
-        <li v-for="item in report.comparison" :key="item.name" class="min-w-0 rounded-2xl border border-border bg-card p-4">
+        <li v-for="item in report.comparison" :key="item.name" class="min-w-0 rounded-2xl glass-card border p-4">
           <h3 class="text-base font-semibold">{{ item.name }}</h3>
           <template v-if="item.assessment">
             <p class="mt-2 text-sm leading-relaxed">{{ item.assessment.text }}</p>
@@ -73,7 +73,7 @@ const stats = computed(() => [
         </details>
       </div>
       <ol v-if="ranked.length" class="mt-4 flex flex-col gap-3">
-        <li v-for="product in ranked" :key="JSON.stringify([product.brand, product.product])" class="rounded-2xl border border-border bg-card p-4 sm:p-5">
+        <li v-for="product in ranked" :key="JSON.stringify([product.brand, product.product])" class="rounded-2xl glass-card border p-4 sm:p-5">
           <div class="grid grid-cols-[auto_minmax(0,1fr)_auto] items-start gap-x-4">
             <span class="font-mono text-3xl leading-none font-medium text-muted-foreground/60 tabular-nums" :class="{ '!text-primary': product.rank === 1 }"><span class="sr-only">第</span>{{ product.rank }}<span class="sr-only">名</span></span>
             <div class="min-w-0">
@@ -105,7 +105,7 @@ const stats = computed(() => [
         </li>
       </ol>
       <p v-else class="mt-3 text-sm text-muted-foreground">{{ report.comparison?.length ? '每个对比型号都达到 2 个独立试用反馈来源后才会排名。' : bySources ? '没有产品达到 2 个独立来源，暂不排名。' : '暂无可排名的产品。' }}</p>
-      <details v-if="unranked.length" class="mt-4 rounded-2xl border border-border bg-card">
+      <details v-if="unranked.length" class="mt-4 rounded-2xl glass-card border">
         <summary class="px-4 py-3 text-sm font-medium">提到了但证据不足（{{ unranked.length }}）</summary>
         <ul class="divide-y divide-border border-t border-border px-4">
           <li v-for="product in unranked" :key="JSON.stringify([product.brand, product.product])" class="py-3">
@@ -155,7 +155,7 @@ const stats = computed(() => [
     </section>
 
     <div class="flex flex-col gap-3">
-      <details class="rounded-2xl border border-border bg-card">
+      <details class="rounded-2xl glass-card border">
         <summary class="px-4 py-3 text-sm font-medium">
           采集详情
           <span class="ml-auto font-normal text-muted-foreground tabular-nums">{{ report.collected }} 个视频<template v-if="report.collectedComments != null">，{{ report.collectedComments }} 条评论</template></span>
@@ -183,7 +183,7 @@ const stats = computed(() => [
           </ul>
         </div>
       </details>
-      <details v-if="report.excluded.length" class="rounded-2xl border border-border bg-card">
+      <details v-if="report.excluded.length" class="rounded-2xl glass-card border">
         <summary class="px-4 py-3 text-sm font-medium">排除的视频（{{ report.excluded.length }}）</summary>
         <div v-for="video in report.excluded" :key="video.source.id" class="border-t border-border px-4 py-3">
           <strong class="text-sm">{{ video.title }}</strong>

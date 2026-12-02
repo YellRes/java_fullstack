@@ -57,8 +57,8 @@ function start() {
 </script>
 
 <template>
-  <div class="app-shell min-h-dvh bg-background md:grid md:grid-cols-[17.5rem_minmax(0,1fr)]">
-    <header class="mobile-app-bar sticky top-0 z-20 flex min-w-0 items-center justify-between gap-2 border-b border-sidebar-border bg-sidebar px-4 pb-2 text-sidebar-foreground md:hidden">
+  <div class="app-shell min-h-dvh md:grid md:grid-cols-[17.5rem_minmax(0,1fr)]">
+    <header class="mobile-app-bar glass glass-refract sticky z-20 mx-2 flex min-w-0 items-center justify-between gap-2 rounded-2xl border px-3 py-2 text-sidebar-foreground md:hidden">
       <a class="flex min-w-0 items-center gap-2.5 rounded-sm text-sidebar-foreground no-underline" href="#" @click.prevent="start">
         <span class="brand-mark size-8 rounded-lg" aria-hidden="true"></span>
         <span class="min-w-0">
@@ -105,7 +105,7 @@ function start() {
         </Button>
       </div>
     </header>
-    <aside class="hidden border-r border-sidebar-border bg-sidebar text-sidebar-foreground md:sticky md:top-0 md:flex md:h-dvh md:flex-col">
+    <aside class="glass hidden text-sidebar-foreground md:sticky md:top-3 md:m-3 md:mr-0 md:flex md:h-[calc(100dvh-1.5rem)] md:flex-col md:overflow-hidden md:rounded-3xl md:border">
       <div class="px-4 pt-6 pb-4">
         <a class="flex items-center gap-3 rounded-md text-sidebar-foreground no-underline" href="#" @click.prevent="start">
           <span class="brand-mark size-10 rounded-xl" aria-hidden="true"></span>
@@ -136,7 +136,9 @@ function start() {
       </div>
     </aside>
     <main class="min-w-0">
-      <header class="sticky top-0 z-10 hidden min-h-14 items-center justify-between gap-3 border-b border-border bg-background px-8 md:flex">
+      <!-- 悬浮顶栏上方的空隙：滚上去的内容在这里淡出，不和顶栏抢 -->
+      <div class="pointer-events-none sticky top-0 z-[9] -mb-3 hidden h-6 bg-gradient-to-b from-background via-background/70 to-transparent md:block" aria-hidden="true"></div>
+      <header class="glass glass-refract sticky top-3 z-10 mx-4 hidden min-h-12 items-center justify-between gap-3 rounded-full border px-6 sm:mx-8 md:flex">
         <div class="flex min-w-0 flex-wrap items-center gap-2 text-sm">
           <a class="font-medium text-foreground no-underline hover:text-primary" href="#" @click.prevent="start">选购工作台</a>
           <span v-if="selected" class="truncate text-muted-foreground">/ {{ report ? '研究报告' : '任务详情' }}</span>
@@ -196,7 +198,10 @@ function start() {
 
 <style scoped>
 .mobile-app-bar {
-  padding-top: calc(0.5rem + env(safe-area-inset-top, 0px));
+  /* 手机顶栏离标题近，底色比桌面顶栏更实 */
+  background: color-mix(in srgb, var(--background) 88%, transparent);
+  top: calc(0.5rem + env(safe-area-inset-top, 0px));
+  margin-top: calc(0.5rem + env(safe-area-inset-top, 0px));
 }
 
 .mobile-history {

@@ -140,7 +140,7 @@ onUnmounted(() => {
     @logout="signOut"
   />
   <main v-else class="account-entry grid min-h-dvh place-items-center">
-    <section class="account-panel w-full max-w-sm" aria-labelledby="account-heading">
+    <section class="glass account-panel relative w-full max-w-sm" aria-labelledby="account-heading">
       <div class="flex items-center gap-2.5 text-sm font-semibold">
         <span class="brand-mark size-8 rounded-[0.65rem]" aria-hidden="true"></span>
         <span>BiliScout</span>
@@ -174,17 +174,17 @@ onUnmounted(() => {
           </p>
         </div>
         <p v-if="error" class="text-sm text-destructive" role="alert">{{ error }}</p>
-        <Button type="submit" class="account-submit mt-1 min-h-12 rounded-full" :disabled="pending">
+        <Button type="submit" class="mt-1 min-h-12 rounded-full" :disabled="pending">
           {{ pending ? '正在处理…' : labels[mode] }}
         </Button>
         <div class="grid grid-cols-2 gap-2">
           <template v-if="mode === 'login'">
-            <Button type="button" variant="ghost" class="account-action min-h-11 rounded-full"
+            <Button type="button" variant="ghost" class="glass-card account-action min-h-11 rounded-full"
               :disabled="pending" @click="changeMode('register')">注册账号</Button>
-            <Button type="button" variant="ghost" class="account-action min-h-11 rounded-full"
+            <Button type="button" variant="ghost" class="glass-card account-action min-h-11 rounded-full"
               :disabled="pending" @click="changeMode('activate')">激活旧账号</Button>
           </template>
-          <Button v-else type="button" variant="ghost" class="account-action col-span-2 min-h-11 rounded-full"
+          <Button v-else type="button" variant="ghost" class="glass-card account-action col-span-2 min-h-11 rounded-full"
             :disabled="pending" @click="changeMode('login')">返回登录</Button>
         </div>
       </form>
@@ -194,22 +194,22 @@ onUnmounted(() => {
 
 <style scoped>
 .account-entry {
-  --glass-blue: #a6c9ff;
-  --glass-cyan: #a9deda;
-  --glass-rim: rgb(255 255 255 / 0.76);
-  --glass-sheen: rgb(255 255 255 / 0.48);
-  --glass-shadow: rgb(24 58 111 / 0.16);
+  --lens-a: #a6c9ff;
+  --lens-b: #a9deda;
+  --lens-c: #f5b8d8;
   position: relative;
   isolation: isolate;
   overflow: clip;
   padding: max(1.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
     max(1.75rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
   background:
-    radial-gradient(ellipse at 20% 18%, var(--glass-blue), transparent 62%),
-    radial-gradient(ellipse at 78% 82%, var(--glass-cyan), transparent 58%),
+    radial-gradient(ellipse at 18% 16%, var(--lens-a), transparent 60%),
+    radial-gradient(ellipse at 82% 84%, var(--lens-b), transparent 58%),
+    radial-gradient(circle at 74% 22%, var(--lens-c), transparent 34%),
     var(--background);
 }
 
+/* 背后两片斜放的玻璃透镜：边缘折射 + 磨砂（Safari/Firefox 只磨砂） */
 .account-entry::before,
 .account-entry::after {
   position: absolute;
@@ -217,10 +217,12 @@ onUnmounted(() => {
   inset: 50% auto auto 50%;
   width: max(56rem, 95vw);
   height: clamp(18rem, 53vh, 35rem);
-  border: 1px solid var(--glass-rim);
   border-radius: 50%;
-  background: linear-gradient(165deg, var(--glass-sheen), transparent 58%);
-  box-shadow: inset 0 1px 1px var(--glass-sheen), 0 24px 62px var(--glass-shadow);
+  background: linear-gradient(165deg, var(--glass-spot), transparent 60%);
+  box-shadow: var(--glass-edges), var(--glass-float);
+  -webkit-backdrop-filter: blur(10px) saturate(180%);
+  backdrop-filter: blur(10px) saturate(180%);
+  backdrop-filter: url(#liquid-refract) blur(8px) saturate(180%);
   content: '';
   pointer-events: none;
 }
@@ -233,27 +235,19 @@ onUnmounted(() => {
   transform: translate(-37%, -25%) rotate(23deg);
 }
 
+/* 面板只磨砂：折射会把里面表单的颜色冲淡 */
 .account-panel {
   padding: clamp(1.25rem, 5vw, 2rem);
-  border: 1px solid var(--glass-rim);
   border-radius: 2rem;
-  background: var(--card);
-  box-shadow: inset 0 1px 0 var(--glass-sheen), inset 0 0 0 1px var(--glass-sheen),
-    0 20px 55px var(--glass-shadow), 0 4px 12px var(--glass-shadow);
-}
-
-@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .account-panel {
-    background: linear-gradient(145deg, color-mix(in srgb, var(--card) 79%, transparent),
-      color-mix(in srgb, var(--card) 46%, transparent));
-    -webkit-backdrop-filter: blur(25px) saturate(155%);
-    backdrop-filter: blur(25px) saturate(155%);
-  }
+  background: var(--glass-card);
+  -webkit-backdrop-filter: blur(22px) saturate(200%);
+  backdrop-filter: blur(22px) saturate(200%);
 }
 
 .account-field {
-  background: color-mix(in srgb, var(--card) 53%, transparent);
-  box-shadow: inset 0 1px 1px var(--glass-shadow);
+  border-color: transparent;
+  background: color-mix(in srgb, var(--card) 45%, transparent);
+  box-shadow: inset 0 1px 3px rgb(0 0 0 / 0.08), inset 0 0 0 1px color-mix(in srgb, var(--foreground) 8%, transparent);
 }
 
 .account-field:focus-visible {
@@ -261,28 +255,15 @@ onUnmounted(() => {
   outline-offset: 1px;
 }
 
-.account-submit {
-  background-image: linear-gradient(180deg, var(--glass-sheen), transparent 58%);
-  background-blend-mode: soft-light;
-  box-shadow: inset 0 1px 0 var(--glass-sheen), 0 4px 14px var(--glass-shadow);
-}
-
-.account-action {
-  border-color: var(--border);
-  background: color-mix(in srgb, var(--card) 34%, transparent);
-}
-
 .account-action:hover {
-  background: color-mix(in srgb, var(--card) 72%, transparent);
+  background: color-mix(in srgb, var(--card) 80%, transparent);
 }
 
 @media (prefers-color-scheme: dark) {
   .account-entry {
-    --glass-blue: #1b3b66;
-    --glass-cyan: #102f38;
-    --glass-rim: rgb(191 222 255 / 0.22);
-    --glass-sheen: rgb(191 222 255 / 0.12);
-    --glass-shadow: rgb(0 5 15 / 0.42);
+    --lens-a: #1b3b66;
+    --lens-b: #102f38;
+    --lens-c: #4a1d3d;
   }
 }
 

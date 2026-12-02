@@ -108,7 +108,7 @@ const formattedElapsed = computed(() => {
 </script>
 
 <template>
-  <div class="mt-6 rounded-xl bg-card p-4 shadow-sm ring-1 ring-foreground/10 sm:p-5" role="status" aria-live="polite">
+  <div class="mt-6 rounded-xl glass-card p-4 shadow-sm ring-1 ring-foreground/10 sm:p-5" role="status" aria-live="polite">
     <div class="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
       <Badge variant="secondary" class="gap-1.5">
         <span
