@@ -40,6 +40,7 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -60,6 +61,7 @@ class LivePipelineTest {
     private static final String SHOE_VIDEO = "BV1yy411c7mE";
     private static final CountDownLatch RELEASE = new CountDownLatch(1);
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final AtomicReference<tools.jackson.databind.JsonNode> commentRequest = new AtomicReference<>();
     private static HttpServer provider;
 
     @Autowired ResearchTaskService tasks;
@@ -97,6 +99,9 @@ class LivePipelineTest {
                 return;
             }
             String prompt = input.path("messages").path(0).path("content").asString();
+            if (material.contains("评论里怎么说侧睡枕头？") && prompt.contains("从 B 站网友评论")) {
+                commentRequest.set(JSON.readTree(material.substring(material.indexOf('\n') + 1)));
+            }
             Map<String, ?> output;
             if (material.contains(COMPARISON)) {
                 output = comparisonResponse(prompt);
@@ -318,6 +323,13 @@ class LivePipelineTest {
         long id = tasks.create(account, "评论里怎么说侧睡枕头？").id();
         var report = awaitReport(id);
         assertEquals(3, report.collectedComments());
+        var compact = commentRequest.get();
+        assertEquals("枕头实测", compact.path("title").asString());
+        assertEquals(JSON.readTree("""
+                [{"id":"BV1xx411c7mD-c-123","text":"亚朵二代低枕承托挺稳，侧睡时感觉偏低。"},
+                 {"id":"BV1xx411c7mD-c-124","text":"第二页意见"},
+                 {"id":"BV1xx411c7mD-c-125","text":"第三页意见"}]
+                """), compact.path("passages"));
         verify(bili, never()).comments(20, "fourth");
         assertEquals(1, report.noSubtitles());
         assertEquals(1, report.used());

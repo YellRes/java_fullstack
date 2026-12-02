@@ -28,6 +28,8 @@ public class ResearchPipeline {
     private static final Logger log = LoggerFactory.getLogger(ResearchPipeline.class);
     private static final int VIDEO_LIMIT = 30;
     private static final int COMMENT_ANALYSIS_LIMIT = 24;
+    // The compact request has the same evidence and returns the same validated Card as v7.
+    private static final String COMMENT_CACHE_VERSION = "comment_analysis-v7";
     private static final int MAX_SEARCH_PAGES = 4;
     private final ResearchStore store;
     private final VideoService videos;
@@ -60,6 +62,9 @@ public class ResearchPipeline {
     private record Work(Video video, List<Passage> passages, CompletableFuture<Optional<Card>> card) {}
     private record AnalysisPlan(List<String> targets, String topic, boolean recommendations,
                                 List<String> requiredContext, List<String> suggestedKeywords) {}
+    private record CommentEvidence(String id, String text) {}
+    private record CommentInput(String question, String topic, String title, List<CommentEvidence> passages,
+                                List<String> comparisonTargets, List<String> requiredContext) {}
 
     public void run(long task, String question, int recentDays) {
         try {
@@ -393,8 +398,8 @@ public class ResearchPipeline {
         var analysisInput = new AnalysisInput(question, plan.topic(), selected,
                 fromComments ? List.of() : comments.stream().limit(20).map(c -> clipped(c.text(), 250)).toList(),
                 plan.targets(), plan.requiredContext());
-        String promptVersion = fromComments ? AiGateway.COMMENT_PROMPT : AiGateway.VIDEO_PROMPT;
-        String key = hash(promptVersion + "|" + ai.model() + "|" + json.writeValueAsString(analysisInput));
+        String cacheVersion = fromComments ? COMMENT_CACHE_VERSION : AiGateway.VIDEO_PROMPT;
+        String key = hash(cacheVersion + "|" + ai.model() + "|" + json.writeValueAsString(analysisInput));
         String payload = null;
         if (redisEnabled) {
             try {
@@ -410,6 +415,7 @@ public class ResearchPipeline {
         } else {
             String prompt = fromComments ? """
                     从 B 站网友评论提取与问题直接相关的试用经验或分歧。passages 的每一项是一条评论。
+                    title 是这些评论所属视频的标题。引用必须使用评论的 id。
                     返回 notes 数组，最多 4 条。每条用 text 归纳具体反馈，用 ids 引用对应评论。
                     忽略玩笑、跑题和纯提问。只归纳评论表达的观点，不判断视频是否为广告，不把评论当成事实。
                     避免用「普遍」或「大多数」概括少数评论。不足以回答时返回空 notes。
@@ -430,6 +436,11 @@ public class ResearchPipeline {
                     反馈 quote 应说明试用结果、优缺点或适用条件。求链接、询问能否装游戏、纯提问、只有「可以」的回复、通用知识及单纯提到型号不算反馈。
                     没有符合条件的型号或品牌反馈时 products 返回空数组。
                     """ : "";
+            Object modelInput = fromComments
+                    ? new CommentInput(question, plan.topic(), selected.getFirst().title(),
+                            selected.stream().map(p -> new CommentEvidence(p.id(), p.text())).toList(),
+                            plan.targets(), plan.requiredContext())
+                    : analysisInput;
             var answer = ai.askWithModel(task, fromComments ? "comment_analysis" : "video_analysis", prompt + comparisonScope + """
                     先按 question 和 topic 逐条核对来源，返回 relevantIds（notes 或 products 要引用的相关来源 ID）。
                     每个来源的正文都要能回答该主题下的具体问题。标题可用来理解正文中的指代，价格或用途相近不算相关。
@@ -440,7 +451,7 @@ public class ResearchPipeline {
                     不把材质或通用品类当品牌或具体产品，不猜型号。没有明确提及就返回空数组。
                     每项保留最多 4 条与选购相关的实际使用反馈，优点用 positive，缺点用 negative。quote 必须逐字摘自 id 对应的来源。
                     只列明确针对该款产品的体验，不能把品牌其他型号的体验归给它。购买意向、宣传语和单纯提及都不计为反馈，缺失时返回空 feedback。
-                    """ + recommendationScope, analysisInput);
+                    """ + recommendationScope, modelInput);
             var output = answer.content();
             if (!output.path("notes").isArray() || (!fromComments && !output.path("ad").isBoolean())) {
                 throw new IllegalStateException("视频判定响应不完整");

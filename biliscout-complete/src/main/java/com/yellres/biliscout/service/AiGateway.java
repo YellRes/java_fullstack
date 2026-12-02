@@ -32,7 +32,7 @@ import java.util.function.Function;
 public class AiGateway {
     public static final int DIMENSIONS = 512;
     public static final String VIDEO_PROMPT = "analysis-v7";
-    public static final String COMMENT_PROMPT = "comment_analysis-v7";
+    public static final String COMMENT_PROMPT = "comment_analysis-v8";
     public static final String FOLLOWUP_PROMPT = "followup-v2";
     static final class ConfigurationException extends RuntimeException {}
     private static final class InvalidResponse extends IllegalStateException {
