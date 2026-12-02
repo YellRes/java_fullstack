@@ -39,6 +39,7 @@ class AccountController {
     private static final String SESSION_COOKIE = "BS_SESSION";
     private static final String TOKEN_PATTERN = "[A-Za-z0-9_-]{43}";
     private static final String INVALID_CREDENTIALS = "用户名或密码不正确。";
+    private static final int MIN_PASSWORD_LENGTH = 5;
     private static final Duration SESSION_AGE = Duration.ofDays(7);
     private static final SecureRandom RANDOM = new SecureRandom();
 
@@ -149,8 +150,9 @@ class AccountController {
     }
 
     private String newPasswordHash(String password) {
-        if (password.isBlank() || password.codePointCount(0, password.length()) < 15) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请输入至少 15 个字符的密码。");
+        if (password.isBlank() || password.codePointCount(0, password.length()) < MIN_PASSWORD_LENGTH) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
+                    "请输入至少 " + MIN_PASSWORD_LENGTH + " 个字符的密码。");
         }
         return passwords.encode(password);
     }

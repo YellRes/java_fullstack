@@ -28,6 +28,7 @@ class ResearchFlowTest {
     @Autowired ResearchStore store;
     @Autowired JdbcTemplate jdbc;
     private static final String PASSWORD = "long demo passphrase";
+    private static final String MINIMUM_PASSWORD = "d3m0!";
     private final HttpClient client = browser();
     private final String username = "测试用户-" + java.util.UUID.randomUUID();
 
@@ -56,7 +57,9 @@ class ResearchFlowTest {
         var stranger = browser();
         var unauthenticated = stranger.send(request("/api/tasks").GET().build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(401, unauthenticated.statusCode());
-        assertEquals(201, credentials(stranger, "/register", "other-" + username, PASSWORD).statusCode());
+        assertEquals(400, credentials(stranger, "/register", "other-" + username,
+                MINIMUM_PASSWORD.substring(1)).statusCode());
+        assertEquals(201, credentials(stranger, "/register", "other-" + username, MINIMUM_PASSWORD).statusCode());
 
         var created = post("/api/tasks", "什么枕头适合侧睡？");
         assertEquals(201, created.statusCode(), created.body());
@@ -118,7 +121,7 @@ class ResearchFlowTest {
         assertEquals(409, credentials(newBrowser, "/register", legacyName, PASSWORD).statusCode());
 
         String code = "a".repeat(43);
-        var activation = java.util.Map.of("credentials", java.util.Map.of("name", legacyName, "password", PASSWORD),
+        var activation = java.util.Map.of("credentials", java.util.Map.of("name", legacyName, "password", MINIMUM_PASSWORD),
                 "code", code);
         assertEquals(401, accountRequest(newBrowser, "/activate", activation).statusCode());
         jdbc.update("INSERT INTO scout_account_activation VALUES (?, ?, ?)", legacyId, tokenHash(code),
@@ -127,6 +130,9 @@ class ResearchFlowTest {
         jdbc.update("UPDATE scout_account_activation SET expires_at = ? WHERE account_id = ?",
                 java.sql.Timestamp.from(java.time.Instant.now().plusSeconds(3600)), legacyId);
 
+        var shortPassword = java.util.Map.of("credentials",
+                java.util.Map.of("name", legacyName, "password", MINIMUM_PASSWORD.substring(1)), "code", code);
+        assertEquals(400, accountRequest(newBrowser, "/activate", shortPassword).statusCode());
         var activated = accountRequest(newBrowser, "/activate", activation);
         assertEquals(200, activated.statusCode(), activated.body());
         assertEquals(legacyId, json.readTree(activated.body()).path("data").path("id").asLong());
@@ -137,7 +143,7 @@ class ResearchFlowTest {
                 Integer.class, legacyId));
         assertEquals(401, accountRequest(browser(), "/activate", activation).statusCode());
         assertEquals(401, browser().send(legacyRequest, HttpResponse.BodyHandlers.ofString()).statusCode());
-        assertEquals(200, credentials(browser(), "", legacyName, PASSWORD).statusCode());
+        assertEquals(200, credentials(browser(), "", legacyName, MINIMUM_PASSWORD).statusCode());
     }
 
     private static String tokenHash(String token) throws Exception {

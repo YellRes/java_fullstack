@@ -7,6 +7,7 @@ import { api } from './research'
 
 type Profile = { id: number; name: string }
 
+const minPasswordLength = 5
 const profile = shallowRef<Profile | null>(null)
 const loading = ref(true)
 const pending = ref(false)
@@ -67,9 +68,13 @@ function changeMode(next: typeof mode.value) {
 
 async function submitCredentials() {
   if (pending.value) return
+  const action = mode.value
+  if (action !== 'login' && [...password.value].length < minPasswordLength) {
+    error.value = `请输入至少 ${minPasswordLength} 个字符的密码。`
+    return
+  }
   pending.value = true
   error.value = ''
-  const action = mode.value
   const credentials = { name: name.value.trim(), password: password.value }
   const endpoint = action === 'login' ? '/api/account' : `/api/account/${action}`
   const data = action === 'activate'
@@ -134,48 +139,158 @@ onUnmounted(() => {
     :account-error="error"
     @logout="signOut"
   />
-  <main v-else class="grid min-h-dvh place-items-center bg-background px-4 py-8">
-    <section class="w-full max-w-sm rounded-2xl border border-border bg-card p-6 shadow-sm">
-      <h1 class="text-2xl font-semibold tracking-tight">BiliScout</h1>
-      <p v-if="loading" class="mt-3 text-sm text-muted-foreground" role="status">正在检查登录状态…</p>
+  <main v-else class="account-entry grid min-h-dvh place-items-center">
+    <section class="account-panel w-full max-w-sm" aria-labelledby="account-heading">
+      <div class="flex items-center gap-2.5 text-sm font-semibold">
+        <span class="brand-mark size-8 rounded-[0.65rem]" aria-hidden="true"></span>
+        <span>BiliScout</span>
+      </div>
+      <h1 id="account-heading" class="mt-6 text-3xl leading-tight font-semibold">{{ labels[mode] }}</h1>
+      <p v-if="loading" class="mt-4 text-sm text-muted-foreground" role="status">正在检查登录状态…</p>
       <form v-else class="mt-5 grid gap-4" @submit.prevent="submitCredentials">
         <p v-if="mode === 'activate'" class="text-sm text-muted-foreground">
           使用原来的用户名和管理员提供的一次性激活码，设置密码后即可查看原有历史。
         </p>
         <div class="grid gap-1.5">
           <label for="account-name" class="text-sm font-medium">用户名</label>
-          <Input id="account-name" v-model="name" autocomplete="username" maxlength="60" required :disabled="pending" />
+          <Input id="account-name" v-model="name" class="account-field h-12 rounded-2xl px-3.5"
+            autocomplete="username" maxlength="60" required :disabled="pending" />
         </div>
         <div v-if="mode === 'activate'" class="grid gap-1.5">
           <label for="account-activation" class="text-sm font-medium">一次性激活码</label>
-          <Input id="account-activation" v-model="activationCode" type="password" autocomplete="off"
+          <Input id="account-activation" v-model="activationCode" class="account-field h-12 rounded-2xl px-3.5"
+            type="password" autocomplete="off"
             autocapitalize="off" spellcheck="false" maxlength="43" required :disabled="pending" />
         </div>
         <div class="grid gap-1.5">
           <label for="account-password" class="text-sm font-medium">{{ mode === 'login' ? '密码' : '新密码' }}</label>
-          <Input :key="mode" id="account-password" v-model="password" type="password"
+          <Input :key="mode" id="account-password" v-model="password" class="account-field h-12 rounded-2xl px-3.5"
+            type="password"
             :autocomplete="mode === 'login' ? 'current-password' : 'new-password'"
-            :minlength="mode === 'login' ? undefined : 15" maxlength="128" required :disabled="pending"
+            :minlength="mode === 'login' ? undefined : minPasswordLength" maxlength="128" required :disabled="pending"
             :aria-describedby="mode === 'login' ? undefined : 'account-password-hint'" />
           <p v-if="mode !== 'login'" id="account-password-hint" class="text-xs text-muted-foreground">
-            至少 15 个字符。
+            至少 {{ minPasswordLength }} 个字符。
           </p>
         </div>
         <p v-if="error" class="text-sm text-destructive" role="alert">{{ error }}</p>
-        <Button type="submit" class="min-h-11" :disabled="pending">
+        <Button type="submit" class="account-submit mt-1 min-h-12 rounded-full" :disabled="pending">
           {{ pending ? '正在处理…' : labels[mode] }}
         </Button>
-        <div class="flex flex-wrap items-center justify-between gap-2">
-          <Button v-if="mode !== 'login'" type="button" variant="link" class="px-0"
-            :disabled="pending" @click="changeMode('login')">返回登录</Button>
-          <template v-else>
-            <Button type="button" variant="link" class="px-0"
+        <div class="grid grid-cols-2 gap-2">
+          <template v-if="mode === 'login'">
+            <Button type="button" variant="ghost" class="account-action min-h-11 rounded-full"
               :disabled="pending" @click="changeMode('register')">注册账号</Button>
-            <Button type="button" variant="link" class="px-0"
+            <Button type="button" variant="ghost" class="account-action min-h-11 rounded-full"
               :disabled="pending" @click="changeMode('activate')">激活旧账号</Button>
           </template>
+          <Button v-else type="button" variant="ghost" class="account-action col-span-2 min-h-11 rounded-full"
+            :disabled="pending" @click="changeMode('login')">返回登录</Button>
         </div>
       </form>
     </section>
   </main>
 </template>
+
+<style scoped>
+.account-entry {
+  --glass-blue: #a6c9ff;
+  --glass-cyan: #a9deda;
+  --glass-rim: rgb(255 255 255 / 0.76);
+  --glass-sheen: rgb(255 255 255 / 0.48);
+  --glass-shadow: rgb(24 58 111 / 0.16);
+  position: relative;
+  isolation: isolate;
+  overflow: clip;
+  padding: max(1.75rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1.75rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
+  background:
+    radial-gradient(ellipse at 20% 18%, var(--glass-blue), transparent 62%),
+    radial-gradient(ellipse at 78% 82%, var(--glass-cyan), transparent 58%),
+    var(--background);
+}
+
+.account-entry::before,
+.account-entry::after {
+  position: absolute;
+  z-index: -1;
+  inset: 50% auto auto 50%;
+  width: max(56rem, 95vw);
+  height: clamp(18rem, 53vh, 35rem);
+  border: 1px solid var(--glass-rim);
+  border-radius: 50%;
+  background: linear-gradient(165deg, var(--glass-sheen), transparent 58%);
+  box-shadow: inset 0 1px 1px var(--glass-sheen), 0 24px 62px var(--glass-shadow);
+  content: '';
+  pointer-events: none;
+}
+
+.account-entry::before {
+  transform: translate(-54%, -62%) rotate(-24deg);
+}
+
+.account-entry::after {
+  transform: translate(-37%, -25%) rotate(23deg);
+}
+
+.account-panel {
+  padding: clamp(1.25rem, 5vw, 2rem);
+  border: 1px solid var(--glass-rim);
+  border-radius: 2rem;
+  background: var(--card);
+  box-shadow: inset 0 1px 0 var(--glass-sheen), inset 0 0 0 1px var(--glass-sheen),
+    0 20px 55px var(--glass-shadow), 0 4px 12px var(--glass-shadow);
+}
+
+@supports ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .account-panel {
+    background: linear-gradient(145deg, color-mix(in srgb, var(--card) 79%, transparent),
+      color-mix(in srgb, var(--card) 46%, transparent));
+    -webkit-backdrop-filter: blur(25px) saturate(155%);
+    backdrop-filter: blur(25px) saturate(155%);
+  }
+}
+
+.account-field {
+  background: color-mix(in srgb, var(--card) 53%, transparent);
+  box-shadow: inset 0 1px 1px var(--glass-shadow);
+}
+
+.account-field:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.account-submit {
+  background-image: linear-gradient(180deg, var(--glass-sheen), transparent 58%);
+  background-blend-mode: soft-light;
+  box-shadow: inset 0 1px 0 var(--glass-sheen), 0 4px 14px var(--glass-shadow);
+}
+
+.account-action {
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--card) 34%, transparent);
+}
+
+.account-action:hover {
+  background: color-mix(in srgb, var(--card) 72%, transparent);
+}
+
+@media (prefers-color-scheme: dark) {
+  .account-entry {
+    --glass-blue: #1b3b66;
+    --glass-cyan: #102f38;
+    --glass-rim: rgb(191 222 255 / 0.22);
+    --glass-sheen: rgb(191 222 255 / 0.12);
+    --glass-shadow: rgb(0 5 15 / 0.42);
+  }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  .account-panel {
+    background: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+</style>
