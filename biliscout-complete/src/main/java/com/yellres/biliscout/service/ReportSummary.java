@@ -28,16 +28,46 @@ final class ReportSummary {
     private static final Pattern QUESTION_END = Pattern.compile("[吗么嘛？?][\\s。，！!？?]*$");
     private static final Pattern NON_EXPERIENCE = Pattern.compile(
             "求链接|找(?:一下)?链接|发(?:个|一下)?链接|链接在哪|哪里买|在哪买|^(?:据说|听说|请问|有没有人|有人试过|能不能|能否|可不可以)|装游戏");
-    private static final Pattern REVIEW_TITLE = Pattern.compile("评测|测评|实测|横评|亲测|对比|体验");
+    private static final Pattern REVIEW_TITLE = Pattern.compile("评测|测评|实测|横评|亲测|对比|体验|推荐|选购|指南|避坑");
+    private static final Pattern NON_PRODUCT_TRAVEL = Pattern.compile("(?:旅游|攻略|景点|路线|去.*玩|去哪玩|哪几个地方|哪里好玩)");
     private static final Pattern REFERS_TO_REVIEW = Pattern.compile("同款|视频(?:里|中|的)|其中.{0,30}(?:款|型号)");
-    private static final Pattern COMPARISON_REQUEST = Pattern.compile("还是|对比|比较|相比|区别|(?i)\\bvs\\b");
+    private static final Pattern COMPARISON_REQUEST = Pattern.compile("还是|对比|比较|相比|区别|(?i)\\bvs\\b|[和与跟]");
+    private static final Pattern EXPLICIT_COMPARISON_REQUEST = Pattern.compile("还是|对比|比较|相比|区别|(?i)\\bvs\\b");
+    private static final Pattern CONSUMABLE_TOPIC = Pattern.compile(
+            "洗发水|护发素|护肤|面霜|防晒|食品|零食|茶叶|咖啡豆|内衣|衣服|裤子|鞋子?|枕头|被子|旅游|攻略|景点|酒店|软件|游戏");
+    private static final Pattern KOREAN_INSTANT_NOODLES = Pattern.compile("(?:韩式|韩国)(?:泡面|方便面|速食拉面|拉面)");
+    private static final Pattern INSTANT_NOODLE = Pattern.compile("泡面|方便面|速食拉面|拉面");
+    private static final Pattern GENERIC_NOODLE = Pattern.compile("(?:泡面|方便面|速食拉面|拉面|(?:原味|辣味|微辣|香辣|海鲜味|泡菜味)(?:泡面|方便面|拉面)?)");
+    private static final Pattern BATTERY_SIGNALS = Pattern.compile(
+            "(?i)(?:续航|电池|充电|pro|max|ultra|mini|plus|air|无人机|手机|电脑|笔记本|平板|手表|手环|耳机|音响|相机|微单|单反|电动车|电车|汽车|轿车|suv|扫地|吸尘|牙刷|剃须|充电宝|switch|ipad|mac|iphone|dji|大疆|小鹏|华为|小米|荣耀|vivo|oppo)");
 
     private ReportSummary() {}
 
     static boolean validTopic(String topic, String question) {
         String key = normalized(topic);
         return topic.length() <= 60 && key.codePoints().anyMatch(Character::isLetter) && !PRICE_ONLY.matcher(key).matches()
-                && includesTopic(question, topic);
+                && (includesTopic(question, topic) || closeTypoMatch(question, topic));
+    }
+
+    private static boolean closeTypoMatch(String question, String topic) {
+        String q = normalizedTopicText(question);
+        String t = normalizedTopicText(topic);
+        if (t.length() < 3 || q.length() < 3) return false;
+        int matched = lcsLength(t, q);
+        return matched * 10 >= t.length() * 7 && matched >= t.length() - 2;
+    }
+
+    private static int lcsLength(String a, String b) {
+        int[] dp = new int[b.length() + 1];
+        for (int i = 1; i <= a.length(); i++) {
+            int prev = 0;
+            for (int j = 1; j <= b.length(); j++) {
+                int saved = dp[j];
+                dp[j] = a.charAt(i - 1) == b.charAt(j - 1) ? prev + 1 : Math.max(dp[j], dp[j - 1]);
+                prev = saved;
+            }
+        }
+        return dp[b.length()];
     }
 
     static boolean validSearchKeyword(String keyword, String topic, List<String> context) {
@@ -47,14 +77,107 @@ final class ReportSummary {
         return includesTopic(keyword, topic) && context.stream().allMatch(term -> includesTopic(keyword, term));
     }
 
+    static boolean validMultiTargetKeyword(String keyword, List<String> targets) {
+        if (keyword == null || keyword.isBlank() || keyword.length() > 80 || targets.size() < 2) return false;
+        if (PRICE_ONLY.matcher(normalized(keyword)).matches()) return false;
+        String base = normalized(keyword);
+        for (String target : targets) {
+            String scrubbed = base;
+            for (String other : targets) {
+                if (!other.equals(target)) {
+                    String otherKey = normalized(other);
+                    if (!otherKey.isEmpty()) scrubbed = scrubbed.replace(otherKey, "|");
+                }
+            }
+            if (!mentions(scrubbed, target)) return false;
+        }
+        return true;
+    }
+
+    static boolean isLongQuestion(String question) {
+        if (question == null) return false;
+        return question.replaceAll("[\\s\\p{P}\\p{S}]+", "").length() >= 18;
+    }
+
+    static boolean supportsFaultSupplement(String question, String topic) {
+        if (NON_PRODUCT_TRAVEL.matcher(question).find() || CONSUMABLE_TOPIC.matcher(topic).find()) return false;
+        if (question.matches(".*(?:故障|通病|毛病|缺陷|缺点|避坑|靠谱|耐用|长期).*")) return true;
+        return !topic.isBlank();
+    }
+
+    static boolean supportsBatterySupplement(String question, String topic) {
+        if (NON_PRODUCT_TRAVEL.matcher(question).find()) return false;
+        return BATTERY_SIGNALS.matcher(question + " " + topic).find();
+    }
+
     static String extractBudget(String question) {
         var matcher = BUDGET_PHRASE.matcher(question);
         return matcher.find() ? matcher.group().replaceAll("\\s+", "") : "";
     }
 
     static boolean includesTopic(String text, String topic) {
-        return normalized(text).replace("拓展坞", "扩展坞")
-                .contains(normalized(topic).replace("拓展坞", "扩展坞"));
+        return normalizedTopicText(text).contains(normalizedTopicText(topic));
+    }
+
+    static boolean matchesContext(String text, String contextTerm) {
+        if (includesTopic(text, contextTerm)) return true;
+        String key = normalizedTopicText(contextTerm);
+        if (key.endsWith("室") && key.length() >= 3) {
+            return normalizedTopicText(text).contains(key.substring(0, key.length() - 1));
+        }
+        return false;
+    }
+
+    static boolean mentionsTopic(String text, String topic) {
+        if (topic == null || topic.isBlank()) return true;
+        if (includesTopic(text, topic)) return true;
+        if (isKoreanInstantNoodleTopic(topic) && KOREAN_INSTANT_NOODLES.matcher(normalizedTopicText(text)).find()) return true;
+        String[] rawTokens = topic.strip().split("\\s+");
+        String haystack = normalizedTopicText(text);
+        if (rawTokens.length < 2) {
+            // 较长的中文复合词（例如「防脱水洗发水」实为「防脱洗发水」）允许前后缀同时命中以容忍单字错别字。
+            String key = normalizedTopicText(topic);
+            if (key.length() >= 5 && hasNonAsciiLetters(key)) {
+                return haystack.contains(key.substring(0, 2)) && haystack.contains(key.substring(key.length() - 3));
+            }
+            return false;
+        }
+        List<String> tokens = Stream.of(rawTokens).map(ReportSummary::normalizedTopicText)
+                .filter(token -> !token.isEmpty()).toList();
+        if (tokens.size() < 2) return false;
+        if (tokens.stream().allMatch(haystack::contains)) return true;
+        // 中英文双品牌前缀（如「大疆 DJI Mini 4 Pro」）允许视频只写其中一个品牌名。
+        if (rawTokens.length >= 3 && hasNonAsciiLetters(rawTokens[0]) && isAsciiLetters(rawTokens[1])) {
+            List<String> rest = tokens.subList(2, tokens.size());
+            boolean hasModel = rest.stream().allMatch(haystack::contains);
+            boolean hasEitherBrand = haystack.contains(tokens.get(0)) || haystack.contains(tokens.get(1));
+            return hasModel && hasEitherBrand;
+        }
+        return false;
+    }
+
+    static boolean isKoreanInstantNoodleTopic(String topic) {
+        return KOREAN_INSTANT_NOODLES.matcher(normalizedTopicText(topic)).matches();
+    }
+
+    static boolean isInstantNoodleTopic(String topic) {
+        return isKoreanInstantNoodleTopic(topic) || INSTANT_NOODLE.matcher(normalizedTopicText(topic)).matches();
+    }
+
+    static boolean isGenericNoodleName(String name) {
+        return isKoreanInstantNoodleTopic(name) || GENERIC_NOODLE.matcher(normalizedTopicText(name)).matches();
+    }
+
+    private static String normalizedTopicText(String text) {
+        return normalized(text).replace("拓展坞", "扩展坞");
+    }
+
+    private static boolean hasNonAsciiLetters(String token) {
+        return token.codePoints().anyMatch(cp -> cp > 127 && Character.isLetter(cp));
+    }
+
+    private static boolean isAsciiLetters(String token) {
+        return !token.isEmpty() && token.codePoints().allMatch(cp -> (cp >= 'A' && cp <= 'Z') || (cp >= 'a' && cp <= 'z'));
     }
 
     static boolean containsNormalized(String text, String part) {
@@ -63,6 +186,12 @@ final class ReportSummary {
     }
 
     static boolean wantsRecommendations(String question, String intent) {
+        if ((question.contains("如何选") || question.contains("怎么选"))
+                && !RECOMMENDATION_REQUEST.matcher(question).find()) return false;
+        if (question.matches(".*(?:景点|目的地|旅游路线|行程|旅游攻略)推荐[。？?！!]*$")) return false;
+        if (NON_PRODUCT_TRAVEL.matcher(question).find() && !RECOMMENDATION_REQUEST.matcher(question).find()) {
+            return false;
+        }
         return "recommendation".equals(intent) || RECOMMENDATION_REQUEST.matcher(question).find();
     }
 
@@ -84,8 +213,8 @@ final class ReportSummary {
     }
 
     static boolean isRelatedReview(String title, String topic, List<String> context) {
-        return !topic.isBlank() && !context.isEmpty() && includesTopic(title, topic)
-                && context.stream().allMatch(term -> includesTopic(title, term)) && REVIEW_TITLE.matcher(title).find();
+        return !topic.isBlank() && mentionsTopic(title, topic)
+                && context.stream().allMatch(term -> matchesContext(title, term)) && REVIEW_TITLE.matcher(title).find();
     }
 
     static boolean refersToReview(String text) {
@@ -94,22 +223,24 @@ final class ReportSummary {
 
     static List<String> targets(JsonNode rows, JsonNode modelMentions, String question) {
         if (!COMPARISON_REQUEST.matcher(question).find()) return List.of();
-        String[] options = question.split("(?i)还是|\\s+vs\\.?\\s+");
-        if (options.length >= 2 && options.length <= 3) {
-            var candidates = new ArrayList<String>();
-            modelMentions.forEach(row -> candidates.add(row.asString("").strip()));
-            rows.forEach(row -> candidates.add(row.asString("").strip()));
-            var exact = new ArrayList<String>();
-            for (String option : options) {
-                candidates.stream().filter(name -> validTarget(name, option))
-                        .max(Comparator.comparingInt(name -> normalized(name).length())).ifPresent(exact::add);
+        var candidates = new ArrayList<String>();
+        modelMentions.forEach(row -> candidates.add(row.asString("").strip()));
+        rows.forEach(row -> candidates.add(row.asString("").strip()));
+        for (String delimiter : List.of("(?i)还是|\\s+vs\\.?\\s+", "\\s*[和与跟]\\s*")) {
+            String[] options = question.split(delimiter);
+            if (options.length >= 2 && options.length <= 3) {
+                var exact = new ArrayList<String>();
+                for (String option : options) {
+                    candidates.stream().filter(name -> validTarget(name, option))
+                            .max(Comparator.comparingInt(name -> normalized(name).length())).ifPresent(exact::add);
+                }
+                if (exact.size() == options.length
+                        && exact.stream().map(ReportSummary::normalized).distinct().count() == options.length) {
+                    return List.copyOf(exact);
+                }
             }
-            if (exact.size() == options.length
-                    && exact.stream().map(ReportSummary::normalized).distinct().count() == options.length) {
-                return List.copyOf(exact);
-            }
-            return List.of();
         }
+        if (!EXPLICIT_COMPARISON_REQUEST.matcher(question).find()) return List.of();
         Map<String, String> targets = new LinkedHashMap<>();
         for (JsonNode row : rows) {
             String name = row.asString("").strip();

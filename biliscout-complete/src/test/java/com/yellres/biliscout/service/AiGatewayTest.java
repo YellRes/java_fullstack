@@ -127,6 +127,43 @@ class AiGatewayTest {
         }
     }
 
+    @Test
+    void triesZhipuFreeTierBeforeSecondaryBackupProvider() throws IOException {
+        List<String> zhipuCalls = new CopyOnWriteArrayList<>();
+        List<String> backupCalls = new CopyOnWriteArrayList<>();
+
+        HttpServer primary = startServer(req -> Response.json(402, Map.of("error", "quota exhausted")));
+        HttpServer zhipu = startServer(req -> {
+            assertEquals("Bearer zhipu-key", req.auth());
+            String model = req.body().path("model").asString();
+            zhipuCalls.add(model);
+            if ("glm-4.7-flash".equals(model)) {
+                return Response.json(429, Map.of("error", "rate limit"));
+            }
+            return Response.json(200, completion(Map.of("ok", true, "via", model)));
+        });
+        HttpServer backup = startServer(req -> {
+            backupCalls.add(req.body().path("model").asString());
+            return Response.json(200, completion(Map.of("ok", true)));
+        });
+        try {
+            AiGateway gateway = new AiGateway(RestClient.builder(), JSON, mock(ResearchStore.class),
+                    url(primary), "tokenhub-key", "th-primary", "",
+                    url(zhipu), "zhipu-key", "glm-4.7-flash,glm-4.5-flash",
+                    url(backup), "siliconflow-key", "sf-first",
+                    "http://127.0.0.1:1", "", "text-embedding-v4");
+
+            AiGateway.Answer answer = gateway.askWithModel(5L, "rewrite", "prompt", Map.of("q", "dock"));
+            assertEquals("glm-4.5-flash", answer.model());
+            assertEquals(List.of("glm-4.7-flash", "glm-4.5-flash"), zhipuCalls);
+            assertTrue(backupCalls.isEmpty());
+        } finally {
+            primary.stop(0);
+            zhipu.stop(0);
+            backup.stop(0);
+        }
+    }
+
     private static AiGateway gateway(String url, String key, String model, String fallback,
                                      String backupUrl, String backupKey, String backupModel) {
         return new AiGateway(RestClient.builder(), JSON, mock(ResearchStore.class),

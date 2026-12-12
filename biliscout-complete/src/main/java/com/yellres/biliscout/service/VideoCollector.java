@@ -25,6 +25,7 @@ public class VideoCollector {
 
     public Material collect(String bvid) {
         JsonNode detail = client.detail(bvid);
+        String description = detail.path("desc").asString("");
         List<Cue> cues = new ArrayList<>();
         // shortcut: only the first part is sampled, expand to full multipart coverage if needed.
         long cid = detail.path("cid").asLong();
@@ -42,7 +43,7 @@ public class VideoCollector {
             }
         }
         long aid = detail.path("aid").asLong();
-        if (aid <= 0) return new Material(cues, List.of());
+        if (aid <= 0) return new Material(cues, List.of(), false, description);
         Map<String, Comment> comments = new LinkedHashMap<>();
         var visitedOffsets = new HashSet<String>();
         String offset = "";
@@ -52,20 +53,21 @@ public class VideoCollector {
                 batch = client.comments(aid, offset);
             } catch (BilibiliApiException error) {
                 if (page == 0 || Thread.currentThread().isInterrupted()) throw error;
-                return new Material(cues, List.copyOf(comments.values()), true);
+                return new Material(cues, List.copyOf(comments.values()), true, description);
             }
             if (batch.replies().isEmpty()) break;
             for (JsonNode row : batch.replies()) {
                 String id = row.path("rpid_str").asString(row.path("rpid").asString());
                 String message = row.path("content").path("message").asString();
                 if (id.matches("[0-9]{1,32}") && !message.isBlank()) {
-                    comments.putIfAbsent(id, new Comment(id, row.path("like").asLong(), message));
+                    long authorId = row.path("mid").asLong(row.path("member").path("mid").asLong());
+                    comments.putIfAbsent(id, new Comment(id, row.path("like").asLong(), message, authorId));
                 }
             }
             offset = batch.nextOffset();
             if (offset.isBlank()) break;
         }
-        return new Material(cues, List.copyOf(comments.values()));
+        return new Material(cues, List.copyOf(comments.values()), false, description);
     }
 
     private JsonNode chooseTrack(JsonNode tracks) {

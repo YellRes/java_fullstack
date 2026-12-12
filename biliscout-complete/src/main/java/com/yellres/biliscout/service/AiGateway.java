@@ -1,6 +1,7 @@
 package com.yellres.biliscout.service;
 
 import com.yellres.biliscout.repository.ResearchStore;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.MediaType;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -14,14 +15,18 @@ import tools.jackson.databind.ObjectMapper;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.ConcurrentLinkedDeque;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
@@ -31,8 +36,8 @@ import java.util.function.Function;
 @Component
 public class AiGateway {
     public static final int DIMENSIONS = 512;
-    public static final String VIDEO_PROMPT = "analysis-v7";
-    public static final String COMMENT_PROMPT = "comment_analysis-v8";
+    public static final String VIDEO_PROMPT = "analysis-v11";
+    public static final String COMMENT_PROMPT = "comment_analysis-v12";
     public static final String FOLLOWUP_PROMPT = "followup-v2";
     static final class ConfigurationException extends RuntimeException {}
     private static final class InvalidResponse extends IllegalStateException {
@@ -49,39 +54,83 @@ public class AiGateway {
             if (row.path("completion_tokens").isIntegralNumber()) output = row.path("completion_tokens").asInt();
         }
     }
-    private record ChatTarget(RestClient client, String model) {}
+    public record ConfiguredTarget(int priority, String provider, String host, String model, String kind) {}
+    public record RecentFailure(long taskId, String operation, String model, Integer statusCode,
+                                String reason, LocalDateTime createdAt) {}
+
+    private record ChatTarget(RestClient client, String model, String provider, String host) {}
 
     private final List<ChatTarget> targets;
+    private final List<ConfiguredTarget> configuredTargets;
     private final RestClient embedding;
     private final ObjectMapper json;
     private final ResearchStore store;
     private final String model;
     private final String embeddingModel;
     private final String embeddingKey;
-    private final Semaphore permits = new Semaphore(4, true);
+    private final Semaphore permits;
+    private final ConcurrentLinkedDeque<RecentFailure> failures = new ConcurrentLinkedDeque<>();
 
+    public AiGateway(RestClient.Builder builder, ObjectMapper json, ResearchStore store,
+                     String url, String key, String model, String fallbackModel,
+                     String backupUrl, String backupKey, String backupModel,
+                     String embeddingUrl, String embeddingKey, String embeddingModel) {
+        this(builder, json, store, url, key, model, fallbackModel,
+                "", "", "",
+                backupUrl, backupKey, backupModel,
+                embeddingUrl, embeddingKey, embeddingModel, 12);
+    }
+
+    public AiGateway(RestClient.Builder builder, ObjectMapper json, ResearchStore store,
+                     String url, String key, String model, String fallbackModel,
+                     String zhipuUrl, String zhipuKey, String zhipuModel,
+                     String backupUrl, String backupKey, String backupModel,
+                     String embeddingUrl, String embeddingKey, String embeddingModel) {
+        this(builder, json, store, url, key, model, fallbackModel,
+                zhipuUrl, zhipuKey, zhipuModel,
+                backupUrl, backupKey, backupModel,
+                embeddingUrl, embeddingKey, embeddingModel, 12);
+    }
+
+    @Autowired
     public AiGateway(RestClient.Builder builder, ObjectMapper json, ResearchStore store,
                      @Value("${scout.ai.url}") String url, @Value("${scout.ai.key}") String key,
                      @Value("${scout.ai.model}") String model,
                      @Value("${scout.ai.fallback-model}") String fallbackModel,
+                     @Value("${scout.ai.zhipu-url:https://open.bigmodel.cn/api/paas/v4}") String zhipuUrl,
+                     @Value("${scout.ai.zhipu-key:}") String zhipuKey,
+                     @Value("${scout.ai.zhipu-model:glm-4.7-flash,glm-4.5-flash}") String zhipuModel,
                      @Value("${scout.ai.backup-url:}") String backupUrl,
                      @Value("${scout.ai.backup-key:}") String backupKey,
                      @Value("${scout.ai.backup-model:}") String backupModel,
                      @Value("${scout.embedding.url}") String embeddingUrl,
                      @Value("${scout.embedding.key}") String embeddingKey,
-                     @Value("${scout.embedding.model}") String embeddingModel) {
+                     @Value("${scout.embedding.model}") String embeddingModel,
+                     @Value("${scout.ai.concurrency:12}") int concurrency) {
         this.json = json;
         this.store = store;
         this.embeddingKey = embeddingKey;
         this.embeddingModel = embeddingModel;
+        this.permits = new Semaphore(Math.max(1, concurrency), true);
         var factory = new SimpleClientHttpRequestFactory();
         factory.setConnectTimeout(Duration.ofSeconds(6));
         factory.setReadTimeout(Duration.ofSeconds(55));
         List<ChatTarget> built = new ArrayList<>();
         Set<String> seen = new HashSet<>();
-        addTargets(built, seen, builder, factory, url, key, model, fallbackModel);
-        addTargets(built, seen, builder, factory, backupUrl, backupKey, "", backupModel);
+        addTargets(built, seen, builder, factory, "主通道", url, key, model, fallbackModel);
+        addTargets(built, seen, builder, factory, "智谱免费", zhipuUrl, zhipuKey, "", zhipuModel);
+        addTargets(built, seen, builder, factory, "备用通道", backupUrl, backupKey, "", backupModel);
         this.targets = List.copyOf(built);
+        List<ConfiguredTarget> targetMeta = new ArrayList<>();
+        for (int i = 0; i < this.targets.size(); i++) {
+            ChatTarget t = this.targets.get(i);
+            targetMeta.add(new ConfiguredTarget(i + 1, t.provider(), t.host(), t.model(), "chat"));
+        }
+        if (embeddingKey != null && !embeddingKey.isBlank() && embeddingModel != null && !embeddingModel.isBlank()) {
+            targetMeta.add(new ConfiguredTarget(targetMeta.size() + 1, "向量通道", hostOf(embeddingUrl),
+                    embeddingModel.strip(), "embedding"));
+        }
+        this.configuredTargets = List.copyOf(targetMeta);
         String configuredModel = model == null ? "" : model.strip();
         this.model = !configuredModel.isEmpty() ? configuredModel
                 : (this.targets.isEmpty() ? "" : this.targets.getFirst().model());
@@ -90,13 +139,14 @@ public class AiGateway {
     }
 
     private static void addTargets(List<ChatTarget> out, Set<String> seen, RestClient.Builder builder,
-                                   SimpleClientHttpRequestFactory factory, String url, String key,
+                                   SimpleClientHttpRequestFactory factory, String provider, String url, String key,
                                    String primaryModel, String extraModels) {
         String cleanUrl = url == null ? "" : url.strip();
         String cleanKey = key == null ? "" : key.strip();
         if (cleanUrl.isEmpty() || cleanKey.isEmpty()) return;
         RestClient client = builder.clone().requestFactory(factory).baseUrl(cleanUrl)
                 .defaultHeaders(h -> h.setBearerAuth(cleanKey)).build();
+        String host = hostOf(cleanUrl);
         List<String> models = new ArrayList<>();
         if (primaryModel != null && !primaryModel.isBlank()) models.add(primaryModel.strip());
         if (extraModels != null && !extraModels.isBlank()) {
@@ -106,7 +156,17 @@ public class AiGateway {
             }
         }
         for (String m : models) {
-            if (seen.add(cleanUrl + "|" + m)) out.add(new ChatTarget(client, m));
+            if (seen.add(cleanUrl + "|" + m)) out.add(new ChatTarget(client, m, provider, host));
+        }
+    }
+
+    private static String hostOf(String url) {
+        if (url == null || url.isBlank()) return "";
+        try {
+            String host = URI.create(url.strip()).getHost();
+            return host == null ? "" : host;
+        } catch (IllegalArgumentException e) {
+            return "";
         }
     }
 
@@ -114,6 +174,8 @@ public class AiGateway {
     public String embeddingModel() { return embeddingModel; }
     public boolean configured() { return !targets.isEmpty(); }
     public boolean embeddingsConfigured() { return !embeddingKey.isBlank(); }
+    public List<ConfiguredTarget> configuredTargets() { return configuredTargets; }
+    public List<RecentFailure> recentFailures() { return List.copyOf(failures); }
 
     private Map<String, Object> request(String prompt, Object input) {
         return new HashMap<>(Map.of("model", model, "max_tokens", 2200, "thinking", Map.of("type", "disabled"),
@@ -288,7 +350,10 @@ public class AiGateway {
                     success = true;
                     return result;
                 } catch (RuntimeException e) {
-                    if (!canRetry || attempt > 0 || permanent(e)) throw e;
+                    if (!canRetry || attempt > 0 || permanent(e)) {
+                        recordFailure(task, operation, selectedModel, e);
+                        throw e;
+                    }
                     Thread.sleep(1500);
                 }
             }
@@ -298,7 +363,7 @@ public class AiGateway {
         } finally {
             if (acquired) permits.release();
             String version = switch (operation) {
-                case "rewrite" -> "rewrite-v3";
+                case "rewrite" -> "rewrite-v4";
                 case "video_analysis" -> VIDEO_PROMPT;
                 case "comment_analysis" -> COMMENT_PROMPT;
                 case "followup" -> FOLLOWUP_PROMPT;
@@ -307,6 +372,28 @@ public class AiGateway {
             store.logAi(task, operation, selectedModel,
                     version, usage.input, usage.output, success, Duration.ofNanos(System.nanoTime() - start).toMillis());
         }
+    }
+
+    private void recordFailure(long task, String operation, String selectedModel, RuntimeException e) {
+        Integer code = null;
+        String reason;
+        if (e instanceof RestClientResponseException response) {
+            code = response.getStatusCode().value();
+            reason = switch (code) {
+                case 402 -> "余额/额度不足 (402)";
+                case 429 -> "请求触发限流 (429)";
+                case 401, 403 -> "鉴权失败 (" + code + ")";
+                default -> "上游返回 HTTP " + code;
+            };
+        } else if (e instanceof InvalidResponse) {
+            reason = e.getMessage();
+        } else if (e instanceof JacksonException) {
+            reason = "响应 JSON 解析失败";
+        } else {
+            reason = e.getClass().getSimpleName();
+        }
+        failures.addFirst(new RecentFailure(task, operation, selectedModel, code, reason, LocalDateTime.now(ZoneOffset.UTC)));
+        while (failures.size() > 20) failures.pollLast();
     }
 
     private boolean permanent(RuntimeException e) {

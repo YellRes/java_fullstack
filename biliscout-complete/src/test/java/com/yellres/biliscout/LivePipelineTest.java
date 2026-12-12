@@ -7,6 +7,7 @@ import com.yellres.biliscout.exception.BilibiliApiException;
 import com.yellres.biliscout.repository.ResearchStore;
 import com.yellres.biliscout.service.ResearchData.Comment;
 import com.yellres.biliscout.service.ResearchData.Material;
+import com.yellres.biliscout.service.ResearchData.RiskKind;
 import com.yellres.biliscout.service.ResearchTaskService;
 import com.yellres.biliscout.service.VideoCollector;
 import org.junit.jupiter.api.AfterAll;
@@ -41,6 +42,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.stream.IntStream;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.*;
@@ -55,9 +57,20 @@ class LivePipelineTest {
     private static final String CUE_ID = BVID + "-1";
     private static final String COMMENT_ID = BVID + "-c-123";
     private static final String COMPARISON = "小米18pro 还是 荣耀300？";
+    private static final String RISK_QUESTION = "侧睡枕头的来源可信度怎么样？";
+    private static final String PROMOTION_QUOTE = "用我的专属券码下单";
+    private static final String CLEAN_COMMENT_ID = BVID + "-c-128";
     private static final String BUDGET_QUESTION = "200元以内的机械键盘";
     private static final String LINGERIE_QUESTION = "200元以内的情趣内衣";
+    private static final String NOODLE_QUESTION = "韩式 泡面推荐";
     private static final String HUB_QUESTION = "mac 上好用的拓展坞";
+    private static final String BUILD_QUESTION = "2026 年 3a 大作 装机清单 和价格";
+    private static final String VENUE_QUESTION = "无锡 2026 网咖值得去";
+    private static final String SHORT_VENUE_QUESTION = "无锡市 网咖 2026";
+    private static final String IMAX_QUESTION = "无锡 imax 电影院推荐";
+    private static final String OLD_VENUE = "BV1oldCityA1";
+    private static final String OTHER_CITY_VENUE = "BV1newCityB2";
+    private static final String LATER_VENUE = "BV1newCityC3";
     private static final String SHOE_VIDEO = "BV1yy411c7mE";
     private static final CountDownLatch RELEASE = new CountDownLatch(1);
     private static final ObjectMapper JSON = new ObjectMapper();
@@ -103,14 +116,31 @@ class LivePipelineTest {
                 commentRequest.set(JSON.readTree(material.substring(material.indexOf('\n') + 1)));
             }
             Map<String, ?> output;
-            if (material.contains(COMPARISON)) {
+            if (material.contains(RISK_QUESTION) && prompt.contains("从 B 站网友评论")) {
+                var samples = JSON.readTree(material.substring(material.indexOf('\n') + 1)).path("commentSample");
+                var positive = new ArrayList<Map<String, String>>();
+                for (var sample : samples) {
+                    positive.add(Map.of("id", sample.path("id").asString(), "quote", sample.path("text").asString()));
+                }
+                output = Map.of("positiveComments", positive,
+                        "promotion", Map.of("sourceId", "description", "quote", PROMOTION_QUOTE),
+                        "relevantIds", List.of(CLEAN_COMMENT_ID, COMMENT_ID),
+                        "notes", List.of(Map.of("text", "有评论提到侧睡时承托稳定", "ids", List.of(CLEAN_COMMENT_ID)),
+                                Map.of("text", "重复文案", "ids", List.of(COMMENT_ID))));
+            } else if (material.contains(COMPARISON)) {
                 output = comparisonResponse(prompt);
             } else if (material.contains(BUDGET_QUESTION)) {
                 output = budgetResponse(prompt, material);
             } else if (material.contains(LINGERIE_QUESTION)) {
                 output = lingerieResponse(prompt, material);
+            } else if (material.contains(NOODLE_QUESTION)) {
+                output = noodleResponse(prompt);
             } else if (material.contains(HUB_QUESTION)) {
                 output = hubResponse(prompt, material);
+            } else if (material.contains(BUILD_QUESTION)) {
+                output = buildResponse(prompt, material);
+            } else if (material.contains(VENUE_QUESTION) || material.contains(SHORT_VENUE_QUESTION)) {
+                output = venueResponse(prompt);
             } else if (prompt.contains("识别原问题")) {
                 if (material.contains("侧睡枕头怎么选？")) {
                     try {
@@ -174,6 +204,30 @@ class LivePipelineTest {
                 "findings", List.of(xiaomi, xiaomi, honorVariant));
     }
 
+    private static Map<String, ?> buildResponse(String prompt, String material) {
+        if (prompt.contains("识别原问题")) {
+            return Map.of("topic", "装机清单");
+        }
+        boolean secondVideo = material.contains(SHOE_VIDEO);
+        int firstModel = secondVideo ? 6 : 1;
+        String sourceId = secondVideo ? SHOE_VIDEO + "-1" : CUE_ID;
+        var products = IntStream.range(firstModel, firstModel + 6).mapToObj(model ->
+                Map.of("product", "M-" + model, "ids", List.of(sourceId))).toList();
+        return Map.of("relevantIds", List.of(), "notes", List.of(), "products", products);
+    }
+
+    private static Map<String, ?> venueResponse(String prompt) {
+        if (prompt.contains("识别原问题")) {
+            return Map.of("topic", "网咖", "intent", "information");
+        }
+        var actualVisit = Map.of("text", "无锡梁溪的例子电竞馆，作者到店时每小时10元。", "ids", List.of(CUE_ID));
+        if (prompt.contains("evidenceId")) {
+            return Map.of("relevantIds", List.of(CUE_ID), "notes", List.of(actualVisit), "products",
+                    List.of(Map.of("brand", "戴尔", "product", "U2723QE", "ids", List.of(CUE_ID))));
+        }
+        return Map.of("conclusion", actualVisit, "findings", List.of(actualVisit));
+    }
+
     private static Map<String, ?> budgetResponse(String prompt, String material) {
         if (prompt.contains("识别原问题")) {
             return Map.of("topic", "机械键盘");
@@ -186,7 +240,7 @@ class LivePipelineTest {
         var shoe = Map.of("text", "鞋子穿起来舒服", "ids", List.of(shoeId));
         var shoeProduct = Map.of("brand", "迪亚多纳", "product", "", "ids", List.of(shoeId));
         if (shoeVideo) {
-            return Map.of("relevantIds", List.of(shoeId), "notes", List.of(shoe), "products", List.of(shoeProduct));
+            return Map.of("relevantIds", List.of(), "notes", List.of(), "products", List.of(shoeProduct));
         }
         var keyboardProduct = Map.of("brand", "", "product", "K87", "ids", List.of(COMMENT_ID));
         var mixed = Map.of("text", "K87 打字轻松，鞋子也舒服", "ids", List.of(COMMENT_ID, shoeId));
@@ -196,19 +250,37 @@ class LivePipelineTest {
 
     private static Map<String, ?> lingerieResponse(String prompt, String material) {
         if (prompt.contains("识别原问题")) {
-            return Map.of("topic", "情趣内衣", "intent", "recommendation",
-                    "keywords", List.of("200元以内", "200元以内 情趣内衣"));
+            return Map.of("topic", "情趣内衣", "intent", "recommendation");
         }
         String phoneId = SHOE_VIDEO + "-c-123";
-        return Map.of("relevantIds", List.of(phoneId), "notes", List.of(),
+        return Map.of("relevantIds", List.of(), "notes", List.of(),
                 "products", List.of(Map.of("brand", "小米", "product", "小米10", "ids", List.of(phoneId),
                         "feedback", List.of(Map.of("id", phoneId, "stance", "positive", "quote", "拍照不错")))));
+    }
+
+    private static Map<String, ?> noodleResponse(String prompt) {
+        if (prompt.contains("识别原问题")) {
+            return Map.of("topic", "韩式泡面", "intent", "recommendation");
+        }
+        if (prompt.contains("核对每个候选型号")) {
+            return Map.of("0", Map.of("product", "不倒翁金拉面", "votes", List.of(0), "missing", List.of()));
+        }
+        String tastingId = BVID + "-2";
+        return Map.of("relevantIds", List.of(CUE_ID, tastingId), "products", List.of(
+                Map.of("product", "辛拉面", "ids", List.of(CUE_ID), "feedback", List.of()),
+                Map.of("product", "不倒翁金拉面", "ids", List.of(tastingId), "feedback", List.of(
+                        Map.of("id", tastingId, "stance", "positive", "quote", "面条很有嚼劲"))),
+                Map.of("product", "拉面", "ids", List.of(CUE_ID)),
+                Map.of("product", "芝士火鸡面", "ids", List.of(CUE_ID))));
     }
 
     private static Map<String, ?> hubResponse(String prompt, String material) {
         if (prompt.contains("识别原问题")) {
             return Map.of("topic", "拓展坞", "intent", "recommendation", "requiredContext", List.of("mac"),
                     "comparisonTargets", List.of("mac", "拓展坞"));
+        }
+        if (prompt.contains("核对每个候选型号")) {
+            return Map.of("0", Map.of("product", "D10", "votes", List.of(0, 1), "missing", List.of()));
         }
         String windows = BVID + "-c-124";
         String question = BVID + "-c-125";
@@ -382,6 +454,46 @@ class LivePipelineTest {
     }
 
     @Test
+    void reportsPromotionAndCommentRisksAndKeepsOnlyCleanFeedbackAsEvidence() throws Exception {
+        when(bili.search(eq(RISK_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[
+                  {"bvid":"BV1xx411c7mD","title":"枕头使用感受","play":800,"mid":1},
+                  {"bvid":"BV1yy411c7mE","title":"枕头开箱","play":700,"mid":2}
+                ]}}
+                """));
+        when(bili.detail(BVID)).thenReturn(JSON.readTree("""
+                {"aid":20,"desc":"用我的专属券码下单可享折扣。"}
+                """));
+        when(bili.detail(SHOE_VIDEO)).thenReturn(JSON.readTree("""
+                {"aid":21,"desc":"本视频由示例品牌赞助。"}
+                """));
+        when(bili.comments(21, "")).thenReturn(new CommentPage(JSON.createArrayNode(), ""));
+        var comments = JSON.createArrayNode();
+        for (int i = 0; i < 8; i++) {
+            var row = comments.addObject().put("rpid_str", String.valueOf(123 + i)).put("mid", i + 1);
+            row.putObject("content").put("message", i < 3
+                    ? "这款枕头真的超好用非常值得入手！" : "我侧睡时承托挺稳，用了 " + i + " 天很满意。");
+        }
+        when(bili.comments(20, "")).thenReturn(new CommentPage(comments, ""));
+
+        long id = tasks.create(account, RISK_QUESTION).id();
+        var report = awaitReport(id);
+        assertEquals(8, report.collectedComments());
+        assertEquals(1, report.excluded().size());
+        assertEquals("本视频由示例品牌赞助", report.excluded().getFirst().quote());
+        assertEquals(SHOE_VIDEO, report.excluded().getFirst().source().id());
+        assertEquals(Set.of(RiskKind.REPEATED_COMMENTS, RiskKind.POSITIVE_ONLY, RiskKind.SUSPECTED_PROMOTION),
+                Set.copyOf(report.sourceRisks().stream().map(risk -> risk.kind()).toList()));
+        var promotion = report.sourceRisks().stream().filter(r -> r.kind() == RiskKind.SUSPECTED_PROMOTION).findFirst().orElseThrow();
+        assertEquals(PROMOTION_QUOTE, promotion.quote());
+        assertEquals("视频简介", promotion.origin());
+        assertEquals(1, report.findings().size());
+        assertEquals(CLEAN_COMMENT_ID, report.findings().getFirst().sources().getFirst().id());
+        assertEquals(List.of(CLEAN_COMMENT_ID), jdbc.queryForList(
+                "SELECT source_id FROM task_source WHERE task_id=?", String.class, id));
+    }
+
+    @Test
     void comparisonKeepsExactModelsAndExplainsAnEvidenceGap() throws Exception {
         when(bili.search(eq(COMPARISON), anyInt(), anyLong())).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"手机评测","play":800,"mid":1}]}}
@@ -399,12 +511,13 @@ class LivePipelineTest {
         assertTrue(report.overview().contains("缺少可核验的型号反馈：荣耀300"));
         assertEquals(COMMENT_ID, report.comparison().getFirst().assessment().sources().getFirst().id());
         assertNull(report.comparison().getLast().assessment());
-        assertTrue(report.products().isEmpty());
+        assertEquals("300 Ultra", report.products().getFirst().product());
+        assertNull(report.products().getFirst().rank());
         assertEquals(1, report.findings().size());
     }
 
     @Test
-    void searchesTheEntireQuestionAndRejectsUnrelatedCitations() throws Exception {
+    void searchesTheEntireQuestionAndKeepsUnrelatedMentionsOutOfFindings() throws Exception {
         when(bili.search(eq(BUDGET_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
                 {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"200元通勤鞋"},
                 {"bvid":"BV1xx411c7mD","title":"机械键盘试用","pubdate":1600000000}]}}
@@ -428,20 +541,19 @@ class LivePipelineTest {
         assertEquals(List.of(BUDGET_QUESTION), report.keywords());
         assertEquals(2, report.candidates());
         assertEquals(2, report.collected());
-        assertEquals(1, report.used());
+        assertEquals(2, report.used());
         assertEquals(1, report.findings().size());
         assertEquals(COMMENT_ID, report.findings().getFirst().sources().getFirst().id());
-        assertEquals(List.of("K87"), report.products().stream().map(product -> product.product()).toList());
+        assertEquals("K87", report.products().getFirst().product());
+        assertEquals("迪亚多纳", report.products().getLast().brand());
+        assertNull(report.products().getLast().rank());
         assertEquals(List.of(COMMENT_ID), store.passages(id).stream().map(passage -> passage.id()).toList());
     }
 
     @Test
-    void dropsStandaloneBudgetKeywordsAndExcludesUnrelatedPhones() throws Exception {
-        when(bili.search(eq("200元以内 情趣内衣"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
-                {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"200元高性价比手机"}]}}
-                """));
+    void searchesOriginalQueryAndShowsUnrelatedPhonesAsMentions() throws Exception {
         when(bili.search(eq(LINGERIE_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
-                {"code":0,"data":{"result":[]}}
+                {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"200元高性价比手机"}]}}
                 """));
         when(bili.detail(SHOE_VIDEO)).thenReturn(JSON.readTree("{\"aid\":21}"));
         when(bili.comments(21, "")).thenReturn(new CommentPage(JSON.readTree("""
@@ -450,22 +562,149 @@ class LivePipelineTest {
 
         var report = awaitReport(tasks.create(account, LINGERIE_QUESTION).id());
         verify(bili, never()).search(eq("200元以内"), anyInt(), anyLong());
-        assertEquals(List.of("200元以内 情趣内衣", LINGERIE_QUESTION), report.keywords());
-        assertTrue(report.products().isEmpty());
+        assertEquals(List.of(LINGERIE_QUESTION), report.keywords());
+        assertEquals("小米10", report.products().getFirst().product());
+        assertNull(report.products().getFirst().rank());
+        assertTrue(report.products().getFirst().reasons().isEmpty());
         assertTrue(report.findings().isEmpty());
+    }
+
+    @Test
+    void showsTenDistinctBuildPartsWithSourcesEvenWhenTheTopicDoesNotMatch() throws Exception {
+        when(bili.search(eq(BUILD_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"电脑配置推荐"},
+                {"bvid":"BV1yy411c7mE","title":"游戏实测"}]}}
+                """));
+        when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"cid\":10}"));
+        when(bili.detail(SHOE_VIDEO)).thenReturn(JSON.readTree("{\"cid\":11}"));
+        when(bili.tracks(BVID, 10)).thenReturn(JSON.readTree("""
+                [{"lan":"zh-CN","subtitle_url":"https://fixture.hdslb.com/build-a.json"}]
+                """));
+        when(bili.tracks(SHOE_VIDEO, 11)).thenReturn(JSON.readTree("""
+                [{"lan":"zh-CN","subtitle_url":"https://fixture.hdslb.com/build-b.json"}]
+                """));
+        when(bili.subtitle(contains("build-a.json"))).thenReturn(JSON.readTree("""
+                [{"from":18,"to":21,"content":"配件型号 M-1、M-2、M-3、M-4、M-5、M-6。"}]
+                """));
+        when(bili.subtitle(contains("build-b.json"))).thenReturn(JSON.readTree("""
+                [{"from":18,"to":21,"content":"配件型号 M-6、M-7、M-8、M-9、M-10、M-11。"}]
+                """));
+
+        var report = awaitReport(tasks.create(account, BUILD_QUESTION).id());
+        assertEquals(IntStream.rangeClosed(1, 10).mapToObj(model -> "M-" + model).toList(),
+                report.products().stream().map(product -> product.product()).toList());
+        var sharedPart = report.products().get(5);
+        assertEquals(List.of(CUE_ID, SHOE_VIDEO + "-1"), sharedPart.sources().stream().map(source -> source.id()).toList());
+        assertTrue(report.products().stream().allMatch(product -> product.rank() == null));
+        assertTrue(report.findings().isEmpty());
+        assertEquals(2, report.used());
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {VENUE_QUESTION, SHORT_VENUE_QUESTION})
+    void onlyCitesLocalVenuesInRequestedYearAndHidesEquipmentMentions(String question) throws Exception {
+        long yearStart = java.time.Instant.parse("2025-12-31T16:00:00Z").getEpochSecond();
+        var emptyPage = JSON.readTree("{\"code\":0,\"data\":{\"result\":[]}}");
+        var firstPage = JSON.readTree("""
+                {"code":0,"data":{"result":[
+                  {"bvid":"BV1oldCityA1","title":"无锡梁溪区捕娱网咖测评","pubdate":1690296928},
+                  {"bvid":"BV1newCityB2","title":"上海网吧实测","pubdate":1779242400},
+                  {"bvid":"BV1newCityC3","title":"无锡新开的电竞馆","pubdate":1798761600},
+                  {"bvid":"BV1xx411c7mD","title":"无锡梁溪 例子电竞馆 到店体验","pubdate":1779242400}
+                ]}}
+                """);
+        doReturn(emptyPage).when(bili).search(anyString(), anyInt(), eq(yearStart));
+        doReturn(firstPage).when(bili).search(eq(question), eq(1), eq(yearStart));
+        when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"cid\":10}"));
+        when(bili.tracks(BVID, 10)).thenReturn(JSON.readTree("""
+                [{"lan":"zh-CN","subtitle_url":"https://fixture.hdslb.com/venue.json"}]
+                """));
+        when(bili.subtitle(anyString())).thenReturn(JSON.readTree("""
+                [{"from":18,"to":21,"content":"我到店时每小时10元。大厅是戴尔U2723QE。"}]
+                """));
+
+        var report = awaitReport(tasks.create(account, question, 0).id());
+        assertEquals(List.of(question), report.keywords());
+        assertEquals(Long.valueOf(yearStart), report.publishedAfter());
+        assertEquals(1, report.collected());
+        assertEquals(1, report.used());
+        assertEquals(CUE_ID, report.conclusion().sources().getFirst().id());
+        assertTrue(report.products().isEmpty());
+        assertEquals(2, report.publicVenues().size());
+        verify(bili, never()).detail(OLD_VENUE);
+        verify(bili, never()).detail(OTHER_CITY_VENUE);
+        verify(bili, never()).detail(LATER_VENUE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {false, true})
+    void includesVerifiedImaxVenuesWhenBilibiliHasNoUsableResults(boolean blocked) throws Exception {
+        if (blocked) {
+            doThrow(new BilibiliApiException(412, "B 站限制访问")).when(bili).search(eq(IMAX_QUESTION), eq(1), eq(0L));
+        } else {
+            var fixtures = JSON.readTree("""
+                    {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"无锡最好的 LED 影厅"},
+                    {"bvid":"BV1yy411c7mE","title":"上海最大 IMAX 影院"}]}}
+                    """);
+            var empty = JSON.readTree("{\"code\":0,\"data\":{\"result\":[]}}");
+            doReturn(fixtures).when(bili).search(eq(IMAX_QUESTION), eq(1), eq(0L));
+            doReturn(empty).when(bili).search(eq(IMAX_QUESTION), eq(2), eq(0L));
+        }
+
+        long reportId = tasks.create(account, IMAX_QUESTION, 0).id();
+        var report = awaitReport(reportId);
+        assertEquals(0, report.collected());
+        assertTrue(report.findings().isEmpty());
+        assertNull(report.conclusion());
+        assertTrue(report.overview().contains("找到 3 家"));
+        assertEquals(List.of("梁溪区", "锡山区", "锡山区"),
+                report.publicVenues().stream().map(venue -> venue.area()).toList());
+        assertTrue(report.publicVenues().stream().allMatch(venue -> "激光 IMAX".equals(venue.detail())
+                && "2026-07-23".equals(venue.publishedOn())
+                && venue.source().url().equals("https://xcb.wuxi.gov.cn/doc/2026/07/23/4810657.shtml")));
+        assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM ai_call WHERE task_id=?", Integer.class, reportId));
+        verify(bili, never()).detail(anyString());
+    }
+
+    @Test
+    void preservesCitedNoodlesWithoutRankingMentionsOrUnverifiedFeedback() throws Exception {
+        when(bili.search(eq(NOODLE_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
+                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"韩国泡面对决！辛拉面 VS 不倒翁金拉面"}]}}
+                """));
+        when(bili.detail(BVID)).thenReturn(JSON.readTree("{\"cid\":10,\"aid\":20}"));
+        when(bili.tracks(BVID, 10)).thenReturn(JSON.readTree("""
+                [{"lan":"zh-CN","subtitle_url":"https://fixture.hdslb.com/noodles.json"}]
+                """));
+        when(bili.subtitle(anyString())).thenReturn(JSON.readTree("""
+                [{"from":18,"to":21,"content":"今天先试辛拉面。"},
+                 {"from":48,"to":52,"content":"这个是不倒翁金拉面，面条很有嚼劲。"}]
+                """));
+        when(bili.comments(20, "")).thenReturn(new CommentPage(JSON.createArrayNode(), ""));
+
+        long id = tasks.create(account, NOODLE_QUESTION, 0).id();
+        var report = awaitReport(id);
+        assertEquals(1, report.used());
+        var products = report.products();
+        assertEquals(Set.of("辛拉面", "不倒翁金拉面"),
+                Set.copyOf(products.stream().map(product -> product.product()).toList()));
+        var mentioned = products.stream().filter(product -> product.product().equals("辛拉面")).findFirst().orElseThrow();
+        assertEquals(CUE_ID, mentioned.sources().getFirst().id());
+        assertEquals(18, mentioned.sources().getFirst().seconds());
+        assertTrue(mentioned.reasons().isEmpty());
+        assertTrue(mentioned.evidenceNote().contains("暂缺"));
+        var tasted = products.stream().filter(product -> product.product().equals("不倒翁金拉面")).findFirst().orElseThrow();
+        assertEquals("面条很有嚼劲", tasted.reasons().getFirst().quote());
+        assertTrue(products.stream().allMatch(product -> product.rank() == null && product.score() == null));
+        assertEquals(Set.of(CUE_ID, BVID + "-2"),
+                Set.copyOf(store.passages(id).stream().map(passage -> passage.id()).toList()));
     }
 
     @ParameterizedTest
     @ValueSource(booleans = {false, true})
     void recommendsOnlyModelsWithActualFeedbackOnMac(boolean hasMacFeedback) throws Exception {
         when(bili.search(eq(HUB_QUESTION), anyInt(), anyLong())).thenReturn(JSON.readTree("""
-                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"USB 扩展坞可以无限扩展吗？"}]}}
-                """));
-        when(bili.search(eq("mac 扩展坞 评测"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
-                {"code":0,"data":{"result":[{"bvid":"BV1yy411c7mE","title":"Mac 用户必备配件！贝尔金七合一扩展坞使用体验"}]}}
-                """));
-        when(bili.search(eq("mac 拓展坞 横评"), anyInt(), anyLong())).thenReturn(JSON.readTree("""
-                {"code":0,"data":{"result":[]}}
+                {"code":0,"data":{"result":[{"bvid":"BV1xx411c7mD","title":"USB 扩展坞可以无限扩展吗？"},
+                {"bvid":"BV1yy411c7mE","title":"Mac 用户必备配件！贝尔金七合一扩展坞使用体验"}]}}
                 """));
         when(bili.detail(SHOE_VIDEO)).thenReturn(JSON.readTree("{\"aid\":21}"));
         when(bili.comments(21, "")).thenReturn(new CommentPage(JSON.createArrayNode(), ""));
@@ -491,21 +730,22 @@ class LivePipelineTest {
 
         long id = tasks.create(account, HUB_QUESTION).id();
         var report = awaitReport(id);
-        assertEquals(List.of("mac 扩展坞 评测", "mac 拓展坞 横评", HUB_QUESTION), report.keywords());
+        assertEquals(List.of(HUB_QUESTION), report.keywords());
         assertEquals(List.of(SHOE_VIDEO), report.relatedReviews().stream().map(source -> source.id()).toList());
         assertNull(report.conclusion());
         assertEquals(1, report.findings().size());
         assertTrue(report.findings().getFirst().text().contains("海备思"));
         assertTrue(report.findings().getFirst().text().contains("具体型号待确认"));
         assertEquals("选购线索", report.findings().getFirst().category());
+        assertEquals(Set.of("W30", "Q20", ""), Set.copyOf(report.products().stream()
+                .filter(product -> product.rank() == null).map(product -> product.product()).toList()));
         if (hasMacFeedback) {
-            assertEquals(List.of("D10"), report.products().stream().map(product -> product.product()).toList());
+            assertEquals("D10", report.products().getFirst().product());
             assertEquals(1, report.products().getFirst().rank());
             assertEquals(Set.of(BVID + "-c-126", BVID + "-c-127", BVID + "-c-128"),
                     Set.copyOf(store.passages(id).stream().map(passage -> passage.id()).toList()));
         } else {
-            assertTrue(report.products().isEmpty());
-            assertTrue(report.overview().contains("还不足以给出推荐"));
+            assertTrue(report.overview().contains("现有证据不足以排名"));
             assertEquals(List.of(BVID + "-c-128"), store.passages(id).stream().map(passage -> passage.id()).toList());
         }
         assertEquals(0, jdbc.queryForObject("SELECT COUNT(*) FROM ai_call WHERE task_id=? AND operation='summary'",
