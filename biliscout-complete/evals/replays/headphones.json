@@ -1,0 +1,8 @@
+{
+  "rewrite":{"topic":"耳机","intent":"recommendation"},
+  "extract":{"earB-c-1":"E29","earB-c-2":"E29","earB-c-3":"E35"},
+  "review":{
+    "E29":{"votes":[0,1],"priceIndex":0,"price":"299元","missing":[]},
+    "E35":{"votes":[0],"priceIndex":0,"price":"359元","missing":[]}
+  }
+}

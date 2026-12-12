@@ -1,0 +1,5 @@
+{
+  "fixture":"single",
+  "facts":{"K87":{"price":299,"priceEvidence":["deskA-1"],"feedback":{"deskA-1": "打字很安静"}}},
+  "cases":[{"id":"single-source","group":"synthetic","question":"推荐500元以内的静音键盘","budget":500,"mustRank":[]}]
+}

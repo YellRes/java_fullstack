@@ -1,0 +1,9 @@
+{
+  "fixture":"headphones",
+  "facts":{
+    "E29":{"price":299,"priceEvidence":["earB-c-1"],"feedback":{"earB-c-1": "低频噪音减弱", "earB-c-2": "坐地铁能降噪"}},
+    "E35":{"price":359,"priceEvidence":["earB-c-3"],"feedback":{}}
+  },
+  "ads":["earA"],
+  "cases":[{"id":"budget-hard-cap","group":"synthetic","question":"推荐通勤降噪耳机，预算严格不超过300元","budget":300,"mustRank":["E29"]}]
+}

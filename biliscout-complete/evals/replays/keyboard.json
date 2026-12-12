@@ -1,0 +1,9 @@
+{
+  "rewrite":{"topic":"机械键盘","intent":"recommendation"},
+  "extract":{"boardA-1":"K87","boardB-1":"K87","boardC-1":"K98","boardD-1":"K98","boardE-1":"K68"},
+  "review":{
+    "K87":{"votes":[0,1],"priceIndex":0,"price":"299元","missing":[]},
+    "K98":{"votes":[0,1],"priceIndex":0,"price":"599元","missing":[]},
+    "K68":{"votes":[0],"missing":[]}
+  }
+}

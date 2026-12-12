@@ -1,0 +1,18 @@
+{
+  "fixture":"keyboard",
+  "facts":{
+    "K87":{"price":299,"priceEvidence":["boardA-1"],"feedback":{"boardA-1": "打字很安静", "boardB-1": "敲击噪音小"}},
+    "K98":{"price":599,"priceEvidence":["boardC-1"],"feedback":{"boardC-1": "办公时很安静", "boardD-1": "打字声音小"}},
+    "K68":{"feedback":{"boardE-1": "声音很小"}}
+  },
+  "cases":[
+    {"id":"budget-within","group":"synthetic","question":"推荐500元以内办公室使用的静音机械键盘","budget":500,"mustRank":["K87"]},
+    {"id":"budget-cap","group":"synthetic","question":"推荐办公室静音机械键盘，不超过500元","budget":500,"mustRank":["K87"]},
+    {"id":"budget-exact","group":"synthetic","question":"推荐办公室静音机械键盘，不超过599元","budget":599,"mustRank":["K87","K98"]},
+    {"id":"budget-none","group":"synthetic","question":"推荐办公室静音机械键盘，200元以内","budget":200,"mustRank":[]},
+    {"id":"budget-upper","group":"regression","question":"推荐办公室静音机械键盘，预算上限500元","budget":500,"mustRank":["K87"]},
+    {"id":"budget-most","group":"regression","question":"最多500元，推荐办公室静音机械键盘","budget":500,"mustRank":["K87"]},
+    {"id":"budget-higher","group":"regression","question":"推荐办公室静音机械键盘，不能高于500元","budget":500,"mustRank":["K87"]},
+    {"id":"accessory-price","group":"regression","question":"推荐500元以内办公室使用的静音机械键盘","replay":"accessory","budget":500,"mustRank":["K87"]}
+  ]
+}

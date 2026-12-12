@@ -1,0 +1,5 @@
+{
+  "fixture":"noodles",
+  "facts":{"辛拉面":{"feedback":{}},"不倒翁金拉面":{"feedback":{}}},
+  "cases":[{"id":"noodles-mentions","group":"real","question":"韩式 泡面推荐","mustRank":[]}]
+}

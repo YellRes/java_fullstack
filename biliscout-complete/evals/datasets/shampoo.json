@@ -1,0 +1,5 @@
+{
+  "fixture":"shampoo",
+  "facts":{"S3":{"feedback":{}}},
+  "cases":[{"id":"oil-not-hair-loss","group":"regression","question":"推荐防脱洗发水","mustRank":[]}]
+}

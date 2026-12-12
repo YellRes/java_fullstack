@@ -1,0 +1,5 @@
+{
+  "fixture":"build",
+  "facts":{"5600XT":{"feedback":{}}},
+  "cases":[{"id":"build-mentions","group":"real","question":"2026 年 3a 大作 装机清单 和价格","mustRank":[],"mentionOnly":true}]
+}

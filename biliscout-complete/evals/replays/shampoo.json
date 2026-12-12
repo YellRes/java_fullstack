@@ -1,0 +1,5 @@
+{
+  "rewrite":{"topic":"洗发水","intent":"recommendation"},
+  "extract":{"washA-1":"S3","washB-1":"S3"},
+  "review":{"S3":{"votes":[],"missing":["只有控油反馈，缺少防脱证据"]}}
+}

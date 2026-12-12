@@ -1,0 +1,5 @@
+{
+  "rewrite":{"topic":"键盘","intent":"recommendation"},
+  "extract":{"deskA-1":"K87"},
+  "review":{"K87":{"votes":[0],"priceIndex":0,"price":"299元","missing":[]}}
+}
